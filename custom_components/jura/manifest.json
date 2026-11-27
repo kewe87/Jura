@@ -2,18 +2,18 @@
   "domain": "jura",
   "name": "JURA Coffee Machines",
   "codeowners": [
-    "@AlexxIT"
+    "@kewe87"
   ],
   "config_flow": true,
   "dependencies": [
     "bluetooth_adapters"
   ],
-  "documentation": "https://github.com/AlexxIT/Jura",
+  "documentation": "https://github.com/kewe87/Jura",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/AlexxIT/Jura/issues",
+  "issue_tracker": "https://github.com/kewe87/Jura/issues",
   "requirements": [
     "xmltodict"
   ],
-  "version": "1.2.2"
+  "version": "1.2.3"
 }

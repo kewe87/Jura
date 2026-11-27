@@ -1,5 +1,11 @@
 # Jura Coffee Machines for Home Assistant
 
+> **Maintained fork** of [AlexxIT/Jura](https://github.com/AlexxIT/Jura) (all credit to AlexxIT). It ships fixes that are not released upstream yet:
+>
+> - **1.2.3**: the connection leak of 1.2.2 is fixed ([#74](https://github.com/AlexxIT/Jura/issues/74)): every failed connection loop left a Bluetooth/D-Bus connection open until Home Assistant ran out of file descriptors and crashed. Alerts are read even when reading statistics fails. The integration reconnects when the machine drops the connection instead of logging "Error reading machine status" every minute. Disabled sensors no longer cause warnings ([#76](https://github.com/AlexxIT/Jura/issues/76)).
+>
+> The fixes are also offered upstream as pull requests. Once they are released there, you can switch back to the original.
+
 [Home Assistant](https://www.home-assistant.io/) custom component for control [Jura Coffee Machines](https://us.jura.com/) via [Bluetooth module](https://us.jura.com/en/homeproducts/accessories/SmartConnect-Main-72167).
 
 Tested with the following coffee machines, but should support others: 
@@ -16,11 +22,11 @@ Tested with the following coffee machines, but should support others:
 
 ## Installation
 
-[![](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=AlexxIT&repository=Jura&category=Integration)
+[![](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=kewe87&repository=Jura&category=Integration)
 
-[HACS](https://hacs.xyz/) > Menu > Custom repositories > URL: `AlexxIT/Jura`, Category: Integration > Add > Install
+[HACS](https://hacs.xyz/) > Menu > Custom repositories > URL: `kewe87/Jura`, Category: Integration > Add > Install
 
-Or manually copy `jura` folder from [latest release](https://github.com/AlexxIT/Jura/releases/latest) to `custom_components` folder in your config folder.
+Or manually copy `jura` folder from [latest release](https://github.com/kewe87/Jura/releases/latest) to `custom_components` folder in your config folder.
 
 ## Configuration
 
