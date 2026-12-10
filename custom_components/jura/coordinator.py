@@ -21,7 +21,13 @@ from .const import (
     UPDATE_INTERVAL,
 )
 from .core.client import ERROR_NO_CONNECTABLE_PATH
-from .core.device import MANUFACTURER_ID, Device, Statistics, is_complete
+from .core.device import (
+    MANUFACTURER_ID,
+    Device,
+    Statistics,
+    is_complete,
+    model_data_changed,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,11 +148,10 @@ class JuraCoordinator(DataUpdateCoordinator[JuraData]):
         if adv[0] != self.device.key:
             _LOGGER.debug("%s: new key %s", self.address, adv[0])
             self.device.key = adv[0]
-        data = adv.hex()
-        if self.config_entry.data.get(CONF_MANUFACTURER_DATA) != data:
+        if model_data_changed(self.config_entry.data.get(CONF_MANUFACTURER_DATA), adv):
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
-                data={**self.config_entry.data, CONF_MANUFACTURER_DATA: data},
+                data={**self.config_entry.data, CONF_MANUFACTURER_DATA: adv.hex()},
             )
 
     async def _async_update_data(self) -> JuraData:

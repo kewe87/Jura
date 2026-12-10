@@ -372,6 +372,19 @@ def is_complete(adv: bytes | None) -> bool:
     )
 
 
+def model_data_changed(stored: str | None, adv: bytes) -> bool:
+    """Return True if key or model in adv differ from the stored hex data.
+
+    The rest of the advertisement (versions, last connected app) may change
+    often and is not worth storing.
+    """
+    if stored is None:
+        return True
+    return (
+        bytes.fromhex(stored)[:MIN_MANUFACTURER_DATA] != (adv[:MIN_MANUFACTURER_DATA])
+    )
+
+
 def get_machine(adv: bytes) -> Machine:
     """Return the machine description for manufacturer data.
 

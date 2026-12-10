@@ -115,7 +115,8 @@ async def test_out_of_range_and_back(
         await hass.async_block_till_done()
     assert device.available
     request_refresh.assert_called_once()
-    assert loaded_entry.data[CONF_MANUFACTURER_DATA] == (E8_ADV + b"\x01").hex()
+    # only key and model are stored, the rest changes too often
+    assert loaded_entry.data[CONF_MANUFACTURER_DATA] == E8_ADV.hex()
 
 
 async def test_incomplete_advertisement_keeps_model(
@@ -137,6 +138,7 @@ async def test_new_key(hass: HomeAssistant, loaded_entry: MockConfigEntry) -> No
     await hass.async_block_till_done()
     assert device.key == 0x2B
     assert device.client.key == 0x2B
+    assert loaded_entry.data[CONF_MANUFACTURER_DATA] == "2b" + E8_ADV[1:].hex()
 
 
 async def test_no_connectable_path_issue(

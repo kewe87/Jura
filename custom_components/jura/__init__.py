@@ -26,6 +26,7 @@ from .core.device import (
     UnsupportedModel,
     get_machine,
     is_complete,
+    model_data_changed,
 )
 
 __all__ = ["get_machine"]
@@ -99,11 +100,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> bool
 
     # keep the model data for the next start, passive scanners often deliver
     # advertisements without it
-    hass.config_entries.async_update_entry(
-        entry,
-        data={**entry.data, CONF_MANUFACTURER_DATA: adv.hex()},
-        title=entry.title or f"JURA {machine['model']}",
-    )
+    if model_data_changed(entry.data.get(CONF_MANUFACTURER_DATA), adv):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_MANUFACTURER_DATA: adv.hex()}
+        )
+    if not entry.title:
+        hass.config_entries.async_update_entry(entry, title=f"JURA {machine['model']}")
 
     ble_device = bluetooth.async_ble_device_from_address(
         hass, address, connectable=False
