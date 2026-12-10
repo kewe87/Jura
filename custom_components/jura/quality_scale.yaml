@@ -1,0 +1,100 @@
+rules:
+  # Bronze
+  action-setup:
+    status: exempt
+    comment: The integration registers no service actions.
+  appropriate-polling: done
+  brands:
+    status: todo
+    comment: No logo in the home-assistant/brands repository yet.
+  common-modules: done
+  config-flow: done
+  config-flow-test-coverage: done
+  dependency-transparency: done
+  docs-actions:
+    status: exempt
+    comment: The integration registers no service actions.
+  docs-conditions:
+    status: exempt
+    comment: The integration provides no conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: The integration provides no triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure:
+    status: exempt
+    comment: >
+      Only machines a Bluetooth scanner has heard, with a supported model, are
+      offered. A connection is not tried on purpose: the machine allows a
+      single connection and may only be heard by passive proxies.
+  test-before-setup:
+    status: done
+    comment: >
+      Setup fails with a retry until the model is known and with an error for
+      unsupported models. Connecting is not required, the machine may be off.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters:
+    status: exempt
+    comment: The integration has no options.
+  docs-installation-parameters: done
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: No authentication, PIN-protected machines are not supported.
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery: done
+  discovery-update-info:
+    status: exempt
+    comment: The Bluetooth address is the identity of the machine and does not change.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: Every config entry is exactly one machine.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow:
+    status: exempt
+    comment: There is nothing to reconfigure, the address is the identity.
+  repair-issues: done
+  stale-devices:
+    status: exempt
+    comment: Every config entry is exactly one machine, removed with the entry.
+
+  # Platinum
+  async-dependency:
+    status: done
+    comment: >
+      The protocol is implemented in the integration on top of bleak and
+      bleak-retry-connector, both asyncio. xmltodict only parses the bundled
+      machine files in the executor.
+  inject-websession:
+    status: exempt
+    comment: The integration does not use HTTP.
+  strict-typing: done
