@@ -154,10 +154,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> Non
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> bool:
-    """Migrate old entries."""
-    if entry.version > 1:
-        return False
-
+    """Migrate old entries, newer versions are refused by Home Assistant."""
     if entry.minor_version < 2:
         # 1.1: no unique id, bluetooth discovery needs it to find the entry
         unique_id = entry.unique_id or entry.data[CONF_MAC].upper()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_MAC
 from homeassistant.core import HomeAssistant
@@ -108,6 +110,45 @@ async def test_setup_waits_for_model(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_setup_waits_for_complete_advertisement(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector
+) -> None:
+    """Setup takes the model from an advertisement that arrives in time."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
+    )
+    inject(hass, service_info(None, connectable=False, source=SOURCE_PASSIVE))
+    entry.add_to_hass(hass)
+    setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
+    await asyncio.sleep(0.01)
+    inject(hass, service_info(E8_ADV + b"\x00"))
+    assert await setup
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_MANUFACTURER_DATA] == (E8_ADV + b"\x00").hex()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_setup_out_of_range(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector, entry
+) -> None:
+    """With stored model data the machine does not have to be in range."""
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("select.jura_e8_eb_product").state == "unavailable"
+    assert connector.devices == []
+
+    # the machine is switched on
+    inject(hass, service_info())
+    await hass.async_block_till_done()
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.jura_e8_eb_total_products").state == "1234"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_setup_unsupported_model(
     hass: HomeAssistant, enable_bluetooth: None, connector: Connector
 ) -> None:
@@ -155,7 +196,7 @@ async def test_migrate_unique_id(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_migrate_future_version(
+async def test_migrate_newer_version(
     hass: HomeAssistant, enable_bluetooth: None
 ) -> None:
     """Entries of a newer version are not touched."""
