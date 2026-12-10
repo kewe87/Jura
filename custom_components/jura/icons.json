@@ -1,0 +1,92 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "cappu_clean_alert": {
+        "default": "mdi:cup-water"
+      },
+      "cappu_rinse_alert": {
+        "default": "mdi:cup-water"
+      },
+      "cleaning_alert": {
+        "default": "mdi:washing-machine"
+      },
+      "empty_grounds": {
+        "default": "mdi:delete"
+      },
+      "empty_tray": {
+        "default": "mdi:tray-alert"
+      },
+      "fill_water": {
+        "default": "mdi:water"
+      },
+      "filter_alert": {
+        "default": "mdi:air-filter"
+      },
+      "insert_tray": {
+        "default": "mdi:tray"
+      }
+    },
+    "button": {
+      "make": {
+        "default": "mdi:coffee-maker"
+      },
+      "refresh_stats": {
+        "default": "mdi:refresh"
+      }
+    },
+    "number": {
+      "bypass": {
+        "default": "mdi:water-plus"
+      },
+      "milk_amount": {
+        "default": "mdi:cup"
+      },
+      "milk_break": {
+        "default": "mdi:timer-pause"
+      },
+      "milk_foam_amount": {
+        "default": "mdi:cup"
+      },
+      "water_amount": {
+        "default": "mdi:water"
+      }
+    },
+    "select": {
+      "coffee_strength": {
+        "default": "mdi:coffee-outline"
+      },
+      "grinder_ratio": {
+        "default": "mdi:scale-balance"
+      },
+      "product": {
+        "default": "mdi:coffee"
+      },
+      "temperature": {
+        "default": "mdi:thermometer"
+      }
+    },
+    "sensor": {
+      "alerts": {
+        "default": "mdi:alert-circle-outline",
+        "state": {
+          "alert": "mdi:alert",
+          "ok": "mdi:check-circle-outline"
+        }
+      },
+      "product_count": {
+        "default": "mdi:coffee-outline"
+      },
+      "total_product": {
+        "default": "mdi:coffee"
+      }
+    },
+    "switch": {
+      "connection": {
+        "default": "mdi:bluetooth-connect",
+        "state": {
+          "off": "mdi:bluetooth-off"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Gerät ist bereits eingerichtet",
+      "already_in_progress": "Die Einrichtung läuft bereits",
+      "no_devices_found": "Keine JURA-Kaffeemaschine gefunden. Schalte die Maschine ein und stelle sicher, dass ein Bluetooth-Adapter oder -Proxy sie empfängt.",
+      "not_supported": "Dieses Maschinenmodell wird nicht unterstützt"
+    },
+    "flow_title": "{name}",
+    "step": {
+      "bluetooth_confirm": {
+        "description": "Möchtest du {name} ({address}) einrichten?"
+      },
+      "user": {
+        "data": {
+          "mac": "Maschine"
+        },
+        "data_description": {
+          "mac": "Von einem Bluetooth-Adapter oder -Proxy gefundene Kaffeemaschine"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cappu_clean_alert": {
+        "name": "Milchsystem reinigen"
+      },
+      "cappu_rinse_alert": {
+        "name": "Milchsystem spülen"
+      },
+      "cleaning_alert": {
+        "name": "Reinigung nötig"
+      },
+      "connection": {
+        "name": "Verbindung"
+      },
+      "empty_grounds": {
+        "name": "Trester leeren"
+      },
+      "empty_tray": {
+        "name": "Schale leeren"
+      },
+      "fill_water": {
+        "name": "Wasser füllen"
+      },
+      "filter_alert": {
+        "name": "Filterwechsel nötig"
+      },
+      "insert_tray": {
+        "name": "Schale einsetzen"
+      }
+    },
+    "button": {
+      "make": {
+        "name": "Zubereiten"
+      },
+      "refresh_stats": {
+        "name": "Statistik aktualisieren"
+      }
+    },
+    "number": {
+      "bypass": {
+        "name": "Bypass"
+      },
+      "milk_amount": {
+        "name": "Milchmenge"
+      },
+      "milk_break": {
+        "name": "Milchpause"
+      },
+      "milk_foam_amount": {
+        "name": "Milchschaummenge"
+      },
+      "water_amount": {
+        "name": "Wassermenge"
+      }
+    },
+    "select": {
+      "coffee_strength": {
+        "name": "Kaffeestärke"
+      },
+      "grinder_ratio": {
+        "name": "Mahlverhältnis"
+      },
+      "product": {
+        "name": "Produkt"
+      },
+      "temperature": {
+        "name": "Temperatur"
+      }
+    },
+    "sensor": {
+      "alerts": {
+        "name": "Meldungen",
+        "state": {
+          "alert": "Meldung",
+          "ok": "OK"
+        },
+        "state_attributes": {
+          "active_alerts": {
+            "name": "Aktive Meldungen"
+          }
+        }
+      },
+      "product_count": {
+        "name": "Anzahl {product}"
+      },
+      "rssi": {
+        "name": "Signalstärke"
+      },
+      "total_product": {
+        "name": "Produkte gesamt"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Verbindung"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Keine Verbindung zu {name}. Ist die Maschine eingeschaltet und keine andere App (J.O.E.) verbunden?"
+    },
+    "command_failed": {
+      "message": "{name} hat den Befehl nicht angenommen"
+    },
+    "command_not_sent": {
+      "message": "Der Befehl konnte nicht rechtzeitig an {name} gesendet werden, es wurde nichts zubereitet"
+    },
+    "no_connectable_path": {
+      "message": "Kein verbindungsfähiger Bluetooth-Adapter oder aktiver Proxy ist in Reichweite von {name}"
+    },
+    "no_product_selected": {
+      "message": "Wähle zuerst ein Produkt aus"
+    },
+    "read_failed": {
+      "message": "Die Maschine hat weder Statistik noch Meldungen gesendet"
+    },
+    "refresh_failed": {
+      "message": "Statistik und Meldungen von {name} konnten nicht gelesen werden"
+    },
+    "unsupported_model": {
+      "message": "Das Maschinenmodell {model} wird nicht unterstützt"
+    },
+    "waiting_for_advertisement": {
+      "message": "Warte auf ein Advertisement der Maschine {address} mit ihrem Modell"
+    }
+  },
+  "issues": {
+    "no_connectable_path": {
+      "description": "Home Assistant empfängt Advertisements von {name}, aber nur über Scanner, die keine Verbindung aufbauen können (zum Beispiel passive Bluetooth-Proxies oder ein Shelly-Gateway). Statistik, Meldungen und Zubereitung brauchen eine Verbindung.\n\nStelle einen Bluetooth-Adapter oder einen ESPHome-Bluetooth-Proxy mit aktiven Verbindungen in die Nähe der Maschine. Bei ESPHome-Proxies den Bluetooth-Scanmodus auf Aktiv stellen. Diese Meldung verschwindet nach der nächsten erfolgreichen Verbindung.",
+      "title": "{name} ist für keinen verbindungsfähigen Bluetooth-Adapter erreichbar"
+    }
+  }
+}
