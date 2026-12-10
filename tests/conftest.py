@@ -187,7 +187,8 @@ async def loaded_entry(
     inject(hass, service_info())
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    # includes the first poll, it runs as a background task
+    await hass.async_block_till_done(wait_background_tasks=True)
     yield entry
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

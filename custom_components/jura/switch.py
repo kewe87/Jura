@@ -61,5 +61,5 @@ class JuraSwitch(JuraEntity, SwitchEntity):
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Disconnect from the machine."""
-        await self.device.client.close()
+        """Disconnect from the machine, the next poll or action connects again."""
+        await self.device.client.disconnect()

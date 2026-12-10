@@ -338,3 +338,19 @@ def test_closed_client_refuses_commands(monkeypatch):
             return client.ping_task
 
     assert run(main()) is None
+
+
+def test_disconnect_allows_reconnect(monkeypatch):
+    fake = FakeBleakClient()
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        assert await client.wait_connected(timeout=5)
+        await client.disconnect()
+        first = (client.is_connected, fake.is_connected)
+        fake.is_connected = True
+        reconnected = await client.wait_connected(timeout=5)
+        await client.close()
+        return first, reconnected
+
+    assert run(main()) == ((False, False), True)

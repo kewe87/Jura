@@ -76,8 +76,7 @@ async def test_cannot_connect(
 ) -> None:
     """A failing connection makes the polled entities unavailable."""
     coordinator = loaded_entry.runtime_data
-    await coordinator.device.client.close()
-    coordinator.device.client.closed = False
+    await coordinator.device.client.disconnect()
     connector.fail = True
     with patch.object(client_module, "CONNECT_TIMEOUT", 0.1):
         await coordinator.async_refresh()
@@ -95,8 +94,7 @@ async def test_out_of_range_and_back(
     coordinator = loaded_entry.runtime_data
     device = coordinator.device
     await coordinator.async_refresh()
-    await device.client.close()
-    device.client.closed = False
+    await device.client.disconnect()
 
     coordinator._async_handle_unavailable(service_info())
     await hass.async_block_till_done()

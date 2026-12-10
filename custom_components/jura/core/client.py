@@ -136,15 +136,22 @@ class Client:
         self.ping_time = 0
         self.wake.set()
 
-    async def close(self) -> None:
-        """Close the connection for good and wait until the loop has stopped."""
-        self.closed = True
+    async def disconnect(self) -> None:
+        """Close the connection now and wait until the loop has stopped.
+
+        A later ping() connects again.
+        """
         self.ping_cancel()
         if task := self.ping_task:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         self._fail_pending()
+
+    async def close(self) -> None:
+        """Close the connection for good, used on unload."""
+        self.closed = True
+        await self.disconnect()
 
     def send(
         self, data: bytes, uuid: str = UUIDs.START_PRODUCT

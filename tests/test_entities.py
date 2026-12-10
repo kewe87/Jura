@@ -151,8 +151,7 @@ async def test_make_errors(
 
     # no connection within the command time
     client = loaded_entry.runtime_data.device.client
-    await client.close()
-    client.closed = False
+    await client.disconnect()
     connector.fail = True
     with (
         patch.object(device_module, "COMMAND_TIME", 0.05),
@@ -201,14 +200,13 @@ async def test_connection_switch(
     assert hass.states.get("binary_sensor.jura_e8_eb_connection").state == "off"
 
     client = loaded_entry.runtime_data.device.client
-    client.closed = False
+    assert not client.closed
     await hass.services.async_call(
         SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: SWITCH}, blocking=True
     )
     assert hass.states.get(SWITCH).state == "on"
 
-    await client.close()
-    client.closed = False
+    await client.disconnect()
     connector.fail = True
     with (
         patch.object(client_module, "CONNECT_TIMEOUT", 0.05),
