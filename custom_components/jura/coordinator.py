@@ -19,6 +19,7 @@ from .const import (
     ISSUE_NO_CONNECTABLE_PATH,
     NO_CONNECTABLE_PATH_ISSUE_AFTER,
     UPDATE_INTERVAL,
+    WAKE_CONNECT_TIMEOUT,
 )
 from .core.client import ERROR_NO_CONNECTABLE_PATH
 from .core.device import (
@@ -74,16 +75,16 @@ class JuraCoordinator(DataUpdateCoordinator[JuraData]):
             bluetooth.async_address_present(self.hass, self.address, False)
         )
         unsubs = [
-            # ACTIVE also asks scanners in "auto" mode to scan actively for
-            # this address from time to time, the full advertisement (with
-            # the model) is often only in the scan response
+            # The model data is stored with the entry already, so there is no
+            # need to ask scanners for active scans (scan responses): passive
+            # advertisements tell whether the machine is in range.
             bluetooth.async_register_callback(
                 self.hass,
                 self._async_handle_advertisement,
                 bluetooth.BluetoothCallbackMatcher(
                     address=self.address, connectable=False
                 ),
-                bluetooth.BluetoothScanningMode.ACTIVE,
+                bluetooth.BluetoothScanningMode.PASSIVE,
             ),
             bluetooth.async_track_unavailable(
                 self.hass, self._async_handle_unavailable, self.address, False
@@ -121,12 +122,28 @@ class JuraCoordinator(DataUpdateCoordinator[JuraData]):
 
         # The machine was out of range or switched off and is back. Connect
         # right away instead of waiting for the next poll, so the machine is
-        # ready within seconds. The connection is held for ACTIVE_TIME only.
+        # ready as soon as it accepts connections.
         _LOGGER.info("%s is back in Bluetooth range", self.device.name)
         self.device.set_available(True)
         self.config_entry.async_create_background_task(
-            self.hass, self.async_request_refresh(), f"{DOMAIN} wake up"
+            self.hass, self._async_wake_up(), f"{DOMAIN} wake up"
         )
+
+    async def _async_wake_up(self) -> None:
+        """Connect to a machine that just appeared, then poll it.
+
+        After power-on the machine and its dongle advertise a while before
+        they accept connections, so connection attempts go on (with backoff)
+        for WAKE_CONNECT_TIMEOUT. The connection is held for ACTIVE_TIME.
+        """
+        if await self.device.client.wait_connected(WAKE_CONNECT_TIMEOUT):
+            await self.async_request_refresh()
+        else:
+            _LOGGER.debug(
+                "%s: no connection after wake up: %s",
+                self.address,
+                self.device.client.last_error,
+            )
 
     @callback
     def _async_handle_unavailable(

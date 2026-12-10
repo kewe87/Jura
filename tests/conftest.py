@@ -159,6 +159,7 @@ def connector() -> Generator[Connector]:
         patch.object(client_module, "TICK", 0.01),
         patch.object(client_module, "RETRY_DELAY", 0.01),
         patch.object(client_module, "MAX_RETRY_DELAY", 0.01),
+        patch.object(client_module, "CONNECT_TIMEOUT", 0.5),
     ):
         yield connector
 

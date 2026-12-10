@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import JuraConfigEntry, JuraCoordinator
-from .core.client import CommandExpired
+from .core.client import ERROR_NO_CONNECTABLE_PATH, NotConnected, NotSent
 from .entity import JuraCoordinatorEntity, JuraEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,7 +54,17 @@ class JuraMakeButton(JuraEntity, ButtonEntity):
             )
         try:
             await self.device.start_product()
-        except CommandExpired as err:
+        except NotConnected as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=(
+                    "no_connectable_path"
+                    if err.reason == ERROR_NO_CONNECTABLE_PATH
+                    else "cannot_connect"
+                ),
+                translation_placeholders={"name": self.device.name},
+            ) from err
+        except NotSent as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="command_not_sent",

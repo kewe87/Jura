@@ -112,11 +112,60 @@ async def test_out_of_range_and_back(
     # the machine is switched on again: connect without waiting for the poll
     with patch.object(coordinator, "async_request_refresh") as request_refresh:
         inject(hass, service_info(E8_ADV + b"\x01"))
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert device.available
+    assert device.connected
+    assert len(connector.devices) == connects + 1
     request_refresh.assert_called_once()
     # only key and model are stored, the rest changes too often
     assert loaded_entry.data[CONF_MANUFACTURER_DATA] == E8_ADV.hex()
+
+
+async def test_wake_up_tolerates_slow_start(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry, connector: Connector
+) -> None:
+    """A machine that refuses connections at first is connected later."""
+    coordinator = loaded_entry.runtime_data
+    device = coordinator.device
+    await device.client.disconnect()
+    coordinator._async_handle_unavailable(service_info())
+
+    attempts = 0
+    original = Connector.__call__
+
+    async def slow_start(self, *args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        self.fail = attempts < 4
+        return await original(self, *args, **kwargs)
+
+    with (
+        patch.object(Connector, "__call__", slow_start),
+        patch.object(coordinator, "async_request_refresh") as request_refresh,
+    ):
+        inject(hass, service_info(E8_ADV + b"\x02"))
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert attempts == 4
+    assert device.connected
+    request_refresh.assert_called_once()
+
+
+async def test_wake_up_without_connection(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry, connector: Connector
+) -> None:
+    """If the machine never accepts a connection, the next poll tries again."""
+    coordinator = loaded_entry.runtime_data
+    await coordinator.device.client.disconnect()
+    coordinator._async_handle_unavailable(service_info())
+    connector.fail = True
+    with (
+        patch("custom_components.jura.coordinator.WAKE_CONNECT_TIMEOUT", 0.1),
+        patch.object(coordinator, "async_request_refresh") as request_refresh,
+    ):
+        inject(hass, service_info(E8_ADV + b"\x03"))
+        await hass.async_block_till_done(wait_background_tasks=True)
+    request_refresh.assert_not_called()
+    await coordinator.device.client.close()
 
 
 async def test_incomplete_advertisement_keeps_model(

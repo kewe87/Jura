@@ -59,7 +59,8 @@ async def async_setup_entry(
     """Set up the binary sensors."""
     coordinator = entry.runtime_data
     entities: list[BinarySensorEntity] = [
-        JuraConnectionSensor(coordinator.device, "connection")
+        JuraConnectionSensor(coordinator.device, "connection"),
+        JuraInRangeSensor(coordinator.device, "in_range"),
     ]
     entities.extend(JuraAlertBinarySensor(coordinator, alert) for alert in ALERTS)
     async_add_entities(entities)
@@ -80,6 +81,26 @@ class JuraConnectionSensor(JuraEntity, BinarySensorEntity):
     def is_on(self) -> bool:
         """Return True while connected."""
         return self.device.connected
+
+
+class JuraInRangeSensor(JuraEntity, BinarySensorEntity):
+    """Whether a Bluetooth scanner hears the machine, passive ones included.
+
+    Turns on when the machine advertises again (for example after it was
+    switched on), before a connection is possible.
+    """
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def available(self) -> bool:
+        """Always available, it shows whether the machine is in range."""
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        """Return True while the machine is in range."""
+        return self.device.available
 
 
 class JuraAlertBinarySensor(JuraCoordinatorEntity, BinarySensorEntity):

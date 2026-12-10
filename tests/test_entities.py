@@ -149,19 +149,84 @@ async def test_make_errors(
         )
     assert err.value.translation_key == "command_failed"
 
-    # no connection within the command time
+    # no connection within the time limit
     client = loaded_entry.runtime_data.device.client
     await client.disconnect()
     connector.fail = True
     with (
-        patch.object(device_module, "COMMAND_TIME", 0.05),
+        patch.object(device_module, "MAKE_CONNECT_TIMEOUT", 0.05),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: MAKE}, blocking=True
+        )
+    assert err.value.translation_key == "cannot_connect"
+    await client.close()
+
+
+async def test_make_retries_commands_that_were_not_sent(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry, connector: Connector
+) -> None:
+    """A command lost before it reached the machine is sent again."""
+    client = loaded_entry.runtime_data.device.client
+    await _select(hass, PRODUCT, "Espresso")
+    with (
+        patch.object(device_module, "MAKE_RETRY_DELAY", 0),
+        patch.object(
+            client, "write", side_effect=[client_module.NotSent("lost"), None]
+        ) as write,
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: MAKE}, blocking=True
+        )
+    assert write.call_count == 2
+
+    with (
+        patch.object(device_module, "MAKE_RETRY_DELAY", 0),
+        patch.object(
+            client, "write", side_effect=client_module.NotSent("lost")
+        ) as write,
         pytest.raises(HomeAssistantError) as err,
     ):
         await hass.services.async_call(
             BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: MAKE}, blocking=True
         )
     assert err.value.translation_key == "command_not_sent"
-    await client.close()
+    assert write.call_count == device_module.MAKE_WRITE_ATTEMPTS
+
+
+async def test_make_without_connectable_path(
+    hass: HomeAssistant,
+    enable_bluetooth: None,
+    connector: Connector,
+    entry: MockConfigEntry,
+) -> None:
+    """Make tells the user that no proxy can connect."""
+    inject(hass, service_info(connectable=False, source=SOURCE_PASSIVE))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await _select(hass, PRODUCT, "Espresso")
+    with (
+        patch.object(device_module, "MAKE_CONNECT_TIMEOUT", 0.1),
+        pytest.raises(HomeAssistantError) as err,
+    ):
+        await hass.services.async_call(
+            BUTTON_DOMAIN, SERVICE_PRESS, {ATTR_ENTITY_ID: MAKE}, blocking=True
+        )
+    assert err.value.translation_key == "no_connectable_path"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_in_range_sensor(
+    hass: HomeAssistant, loaded_entry: MockConfigEntry
+) -> None:
+    """The in range sensor follows the advertisements."""
+    entity_id = "binary_sensor.jura_e8_eb_in_range"
+    assert hass.states.get(entity_id).state == "on"
+    loaded_entry.runtime_data._async_handle_unavailable(service_info())
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "off"
 
 
 async def test_refresh_button(
@@ -232,7 +297,10 @@ async def test_connection_switch_without_connectable_path(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    with pytest.raises(HomeAssistantError) as err:
+    with (
+        patch("custom_components.jura.switch.CONNECT_TIMEOUT", 0.1),
+        pytest.raises(HomeAssistantError) as err,
+    ):
         await hass.services.async_call(
             SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: SWITCH}, blocking=True
         )

@@ -14,9 +14,22 @@ from zipfile import ZipFile
 from bleak.backends.device import BLEDevice
 import xmltodict
 
-from .client import COMMAND_TIME, BLEDeviceCallback, Client, CommandExpired
+from .client import (
+    BLEDeviceCallback,
+    Client,
+    NotConnected,
+    NotSent,
+    UUIDs,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+# Making a product waits this long for a connection. The machine and its
+# Bluetooth dongle need a while after power-on before they accept one.
+MAKE_CONNECT_TIMEOUT = 120
+# a command that never reached the machine is sent again this often
+MAKE_WRITE_ATTEMPTS = 3
+MAKE_RETRY_DELAY = 2
 
 # Bluetooth SIG company identifier used by the JURA Smart Connect dongle
 MANUFACTURER_ID = 171
@@ -103,6 +116,8 @@ class Device:
         self.product: Product | None = None
         self.values: dict[str, int] = {}
         self._listeners: list[Callable[[], None]] = []
+        # one product at a time
+        self._make_lock = asyncio.Lock()
         self._advertisement_listeners: list[Callable[[], None]] = []
 
         self.statistics = Statistics()
@@ -235,19 +250,34 @@ class Device:
     async def start_product(self) -> None:
         """Make the selected product.
 
-        Raises when the command could not be written to the machine.
+        Waits up to MAKE_CONNECT_TIMEOUT for a connection. A command that
+        never reached the machine (the connection dropped while it was
+        queued) is sent again; a write that failed on the machine is not, it
+        may have started the product.
+
+        Raises NotConnected, NotSent or the error of the failed write.
         """
         if self.product is None:
             raise ValueError("no product selected")
-        future = self.client.send(self.command())
-        try:
-            # the client drops the command if it is not sent in time, do not
-            # wait for a connection that never comes
-            await asyncio.wait_for(future, COMMAND_TIME)
-        except CommandExpired:
-            raise
-        except TimeoutError as err:
-            raise CommandExpired from err
+        command = self.command()
+
+        async with self._make_lock:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + MAKE_CONNECT_TIMEOUT
+            for attempt in range(1, MAKE_WRITE_ATTEMPTS + 1):
+                remaining = deadline - loop.time()
+                if remaining <= 0 or not await self.client.wait_connected(remaining):
+                    raise NotConnected(self.client.last_error)
+                try:
+                    await self.client.write(command, UUIDs.START_PRODUCT)
+                except NotSent:
+                    if attempt == MAKE_WRITE_ATTEMPTS:
+                        raise
+                    _LOGGER.debug("command not sent, attempt %s", attempt)
+                    await asyncio.sleep(MAKE_RETRY_DELAY)
+                else:
+                    _LOGGER.debug("product %s started", self.product["@Name"])
+                    return
 
     def command(self) -> bytes:
         """Return the command to make the selected product."""

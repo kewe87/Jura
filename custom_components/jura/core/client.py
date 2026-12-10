@@ -22,15 +22,14 @@ _LOGGER = logging.getLogger(__name__)
 
 # keep the connection open this long after the last activity
 ACTIVE_TIME = 120
-# drop a queued fire-and-forget command if it was not sent within this time
-COMMAND_TIME = 15
 # the official app sends the heartbeat every 6 seconds (10 is too late)
 HEARTBEAT_INTERVAL = 6
 # main loop resolution
 TICK = 1
 # max time to wait for a queued read/write when the caller awaits it
 OP_TIMEOUT = 30
-# max time to wait for the connection when a read is requested
+# max time to wait for the connection when a read is requested, the loop
+# also waits this long for a connectable scanner to hear the machine
 CONNECT_TIMEOUT = 20
 # pause between connection attempts, doubled after every failure
 RETRY_DELAY = 1
@@ -67,14 +66,22 @@ class Operation:
     uuid: str
     data: bytes | None = None  # None means read
     decrypt: bool = False
-    # fire-and-forget commands are replaced by a newer one for the same uuid
-    replaceable: bool = False
-    expires: float = 0
+    # set once the operation is handed to the GATT connection
+    started: bool = False
     future: asyncio.Future[bytes | None] | None = field(default=None, repr=False)
 
 
-class CommandExpired(TimeoutError):
-    """A queued command was not sent in time."""
+class NotSent(ConnectionError):
+    """The operation never reached the machine, it is safe to repeat it."""
+
+
+class NotConnected(ConnectionError):
+    """No connection within the time limit, reason is Client.last_error."""
+
+    def __init__(self, reason: str | None) -> None:
+        """Initialize the error."""
+        super().__init__(reason or "not connected")
+        self.reason = reason
 
 
 class Client:
@@ -107,6 +114,8 @@ class Client:
 
         self.ping_task: asyncio.Task[None] | None = None
         self.ping_time = 0.0
+        # keep looking for a connectable scanner until then
+        self.path_deadline = 0.0
         self.last_error: str | None = None
         # set by close(), no new connections after that
         self.closed = False
@@ -120,11 +129,22 @@ class Client:
         """Return True while a GATT connection is open."""
         return self.connected.is_set()
 
-    def ping(self, active_time: float = ACTIVE_TIME) -> None:
-        """Keep (or open) the connection for ``active_time`` seconds."""
+    def ping(
+        self, active_time: float = ACTIVE_TIME, path_time: float | None = None
+    ) -> None:
+        """Keep (or open) the connection for ``active_time`` seconds.
+
+        Without a connectable scanner the loop looks for one for
+        ``path_time`` seconds (default CONNECT_TIMEOUT).
+        """
         if self.closed:
             return
-        self.ping_time = max(self.ping_time, time.time() + active_time)
+        now = time.time()
+        self.ping_time = max(self.ping_time, now + active_time)
+        self.path_deadline = max(
+            self.path_deadline,
+            now + (CONNECT_TIMEOUT if path_time is None else path_time),
+        )
 
         if not self.ping_task:
             self.ping_task = asyncio.get_running_loop().create_task(
@@ -134,6 +154,7 @@ class Client:
     def ping_cancel(self) -> None:
         """Close the connection as soon as possible."""
         self.ping_time = 0
+        self.path_deadline = 0
         self.wake.set()
 
     async def disconnect(self) -> None:
@@ -153,44 +174,6 @@ class Client:
         self.closed = True
         await self.disconnect()
 
-    def send(
-        self, data: bytes, uuid: str = UUIDs.START_PRODUCT
-    ) -> asyncio.Future[bytes | None]:
-        """Queue a fire-and-forget command.
-
-        A newer command for the same characteristic replaces a pending one,
-        and a command not sent within COMMAND_TIME seconds is dropped.
-
-        The returned future may be awaited for feedback: it resolves when the
-        command was written or replaced by a newer one, and raises when the
-        write failed or the command expired.
-        """
-        future: asyncio.Future[bytes | None] = (
-            asyncio.get_running_loop().create_future()
-        )
-        if self.closed:
-            future.set_exception(ConnectionError("client closed"))
-            return future
-
-        for op in list(self.queue):
-            if op.replaceable and op.uuid == uuid:
-                self.queue.remove(op)
-                if op.future and not op.future.done():
-                    op.future.set_result(None)
-
-        self.queue.append(
-            Operation(
-                uuid=uuid,
-                data=bytes(data),
-                replaceable=True,
-                expires=time.time() + COMMAND_TIME,
-                future=future,
-            )
-        )
-        self.ping()
-        self.wake.set()
-        return future
-
     async def write(self, data: bytes, uuid: str, timeout: float = OP_TIMEOUT) -> None:
         """Queue a write and wait for its result. Raises on GATT error."""
         await self._run(Operation(uuid=uuid, data=bytes(data)), timeout)
@@ -204,10 +187,14 @@ class Client:
     async def wait_connected(self, timeout: float | None = None) -> bool:
         """Open the connection if needed and wait until it is ready.
 
-        Returns early with False when the connection loop gave up, for
-        example because no connectable scanner hears the machine.
+        Connection attempts and the search for a connectable scanner go on
+        for ``timeout`` seconds, which tolerates a machine that was just
+        switched on and needs a while before it accepts connections. Returns
+        early with False when the connection loop gave up.
         """
-        self.ping()
+        if timeout is None:
+            timeout = CONNECT_TIMEOUT
+        self.ping(max(ACTIVE_TIME, timeout), timeout)
         if self.connected.is_set():
             return True
         if self.closed:
@@ -219,9 +206,7 @@ class Client:
             waits.add(self.ping_task)
         try:
             await asyncio.wait(
-                waits,
-                timeout=CONNECT_TIMEOUT if timeout is None else timeout,
-                return_when=asyncio.FIRST_COMPLETED,
+                waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
         finally:
             waiter.cancel()
@@ -235,8 +220,12 @@ class Client:
         return device
 
     async def _run(self, op: Operation, timeout: float) -> bytes | None:
+        """Queue an operation and wait for its result.
+
+        Raises NotSent if the operation never reached the connection.
+        """
         if self.closed:
-            raise ConnectionError("client closed")
+            raise NotSent("client closed")
         future: asyncio.Future[bytes | None] = (
             asyncio.get_running_loop().create_future()
         )
@@ -244,7 +233,12 @@ class Client:
         self.queue.append(op)
         self.ping()
         self.wake.set()
-        return await asyncio.wait_for(future, timeout)
+        try:
+            return await asyncio.wait_for(future, timeout)
+        except TimeoutError as err:
+            if not op.started:
+                raise NotSent("no connection in time") from err
+            raise
 
     async def _execute(self, op: Operation) -> bytes | None:
         assert self.client is not None
@@ -266,12 +260,7 @@ class Client:
             if op.future and op.future.done():
                 continue  # caller gave up (timeout)
 
-            if op.replaceable and time.time() > op.expires:
-                _LOGGER.debug("command expired: %s", op)
-                if op.future:
-                    op.future.set_exception(CommandExpired())
-                continue
-
+            op.started = True
             try:
                 result = await self._execute(op)
             except Exception as e:
@@ -313,14 +302,20 @@ class Client:
             while time.time() < self.ping_time:
                 device = self._resolve_device()
                 if device is None:
-                    # no adapter or active proxy hears the machine right now,
-                    # retrying is pointless until it shows up again
+                    # No adapter or active proxy hears the machine right now.
+                    # Right after power-on a passive scanner may report the
+                    # machine first, so look again for a while; this costs no
+                    # radio time. Then give up until the next request.
                     _LOGGER.debug(
                         "%s: no connectable Bluetooth path", self.device.address
                     )
                     self.last_error = ERROR_NO_CONNECTABLE_PATH
-                    self.ping_time = 0
-                    break
+                    if time.time() >= self.path_deadline:
+                        self.ping_time = 0
+                        break
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, MAX_RETRY_DELAY)
+                    continue
 
                 if await self._connection(device):
                     delay = RETRY_DELAY
@@ -392,7 +387,7 @@ class Client:
         while self.queue:
             op = self.queue.popleft()
             if op.future and not op.future.done():
-                op.future.set_exception(ConnectionError("connection closed"))
+                op.future.set_exception(NotSent("connection closed"))
 
     async def read_statistics_data(
         self, timeout: float | None = None, retries: int = 30

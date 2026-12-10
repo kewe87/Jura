@@ -47,6 +47,9 @@
       "filter_alert": {
         "name": "Filterwechsel nötig"
       },
+      "in_range": {
+        "name": "In Reichweite"
+      },
       "insert_tray": {
         "name": "Schale einsetzen"
       }
@@ -124,10 +127,10 @@
       "message": "Keine Verbindung zu {name}. Ist die Maschine eingeschaltet und keine andere App (J.O.E.) verbunden?"
     },
     "command_failed": {
-      "message": "{name} hat den Befehl nicht angenommen"
+      "message": "Der Befehl hat {name} möglicherweise nicht erreicht. Prüfe die Maschine, bevor du es erneut versuchst, eventuell läuft die Zubereitung bereits."
     },
     "command_not_sent": {
-      "message": "Der Befehl konnte nicht rechtzeitig an {name} gesendet werden, es wurde nichts zubereitet"
+      "message": "Der Befehl konnte nicht an {name} gesendet werden, es wurde nichts zubereitet"
     },
     "no_connectable_path": {
       "message": "Kein verbindungsfähiger Bluetooth-Adapter oder aktiver Proxy ist in Reichweite von {name}"
@@ -145,7 +148,7 @@
       "message": "Das Maschinenmodell {model} wird nicht unterstützt"
     },
     "waiting_for_advertisement": {
-      "message": "Warte auf ein Advertisement der Maschine {address} mit ihrem Modell"
+      "message": "Warte auf das Modell der Maschine {address}. Schalte die Maschine ein; ein aktiv scannender Bluetooth-Adapter oder -Proxy muss sie einmal empfangen."
     }
   },
   "issues": {

@@ -47,6 +47,9 @@
       "filter_alert": {
         "name": "Filter change needed"
       },
+      "in_range": {
+        "name": "In range"
+      },
       "insert_tray": {
         "name": "Insert tray"
       }
@@ -124,10 +127,10 @@
       "message": "Could not connect to {name}. Is the machine switched on and is no other app (J.O.E.) connected?"
     },
     "command_failed": {
-      "message": "{name} did not accept the command"
+      "message": "The command may not have reached {name}. Check the machine before you try again, it may have started the product."
     },
     "command_not_sent": {
-      "message": "The command could not be sent to {name} in time, nothing was made"
+      "message": "The command could not be sent to {name}, nothing was made"
     },
     "no_connectable_path": {
       "message": "No Bluetooth adapter or active proxy that can connect is in range of {name}"
@@ -145,7 +148,7 @@
       "message": "The machine model {model} is not supported"
     },
     "waiting_for_advertisement": {
-      "message": "Waiting for an advertisement of the machine {address} with its model"
+      "message": "Waiting for the model of the machine {address}. Switch the machine on; a Bluetooth adapter or proxy that scans actively has to hear it once."
     }
   },
   "issues": {

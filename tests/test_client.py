@@ -1,5 +1,4 @@
 import asyncio
-import time
 
 from custom_components.jura.core import client as client_module
 from custom_components.jura.core.client import HEARTBEAT, Client, UUIDs, encrypt
@@ -59,29 +58,17 @@ def test_encrypt_sets_key():
     assert encdec(data, KEY) == bytes([KEY, 0x7F, 0x80])
 
 
-def test_send_replaces_pending_command(monkeypatch):
-    async def main():
-        client = make_client(FakeBleakClient(), monkeypatch)
-        client.ping = lambda: None
-        client.send(b"\x00\x01")
-        client.send(b"\x00\x02")
-        client.send(b"\x00\x03", uuid=UUIDs.P_MODE)
-        return [(op.uuid, op.data) for op in client.queue]
-
-    assert run(main()) == [
-        (UUIDs.START_PRODUCT, b"\x00\x02"),
-        (UUIDs.P_MODE, b"\x00\x03"),
-    ]
-
-
 def test_loop_serializes_operations(monkeypatch):
     status = bytes([KEY]) + bytes.fromhex("00040000040008000000000000000000000007")
     fake = FakeBleakClient(reads={UUIDs.MACHINE_STATUS: status})
 
     async def main():
         client = make_client(fake, monkeypatch)
-        client.send(b"\x00\x28\x00")
+        command = asyncio.ensure_future(
+            client.write(b"\x00\x28\x00", UUIDs.START_PRODUCT)
+        )
         data = await client.read_machine_status()
+        await command
         await client.write(b"\x00\x47\xff", UUIDs.P_MODE)
         client.ping_cancel()
         await client.ping_task if client.ping_task else None
@@ -95,21 +82,6 @@ def test_loop_serializes_operations(monkeypatch):
     assert ("write", UUIDs.P_MODE, bytes([KEY]) + HEARTBEAT[1:]) in fake.ops
     assert ("read", UUIDs.MACHINE_STATUS) in fake.ops
     assert fake.ops[-1] == ("write", UUIDs.P_MODE, bytes([KEY, 0x47, 0xFF]))
-
-
-def test_expired_command_is_dropped(monkeypatch):
-    fake = FakeBleakClient()
-
-    async def main():
-        client = make_client(fake, monkeypatch)
-        client.ping = lambda: None
-        client.send(b"\x00\x28")
-        client.queue[0].expires = time.time() - 1
-        client.client = fake
-        await client._process_queue()
-
-    run(main())
-    assert fake.ops == []
 
 
 def test_write_error_is_raised_to_caller(monkeypatch):
@@ -161,24 +133,16 @@ def test_late_result_after_caller_gave_up(monkeypatch):
     assert run(main()) == "timeout"
 
 
-def test_replaced_command_resolves_future(monkeypatch):
-    async def main():
-        client = make_client(FakeBleakClient(), monkeypatch)
-        client.ping = lambda: None
-        first = client.send(b"\x00\x01")
-        second = client.send(b"\x00\x02")
-        return first.done() and first.result() is None, second.done()
-
-    assert run(main()) == (True, False)
-
-
 def test_no_connectable_path_stops_the_loop(monkeypatch):
     fake = FakeBleakClient()
 
     async def main():
         client = make_client(fake, monkeypatch)
+        monkeypatch.setattr(client_module, "RETRY_DELAY", 0.01)
         client.ble_device_callback = lambda: None
-        connected = await client.wait_connected(timeout=5)
+        connected = await client.wait_connected(timeout=0.1)
+        # the loop looks for a path until the deadline, then stops
+        await asyncio.sleep(0.2)
         return connected, client.last_error, client.ping_task, client.ping_time
 
     connected, error, task, ping_time = run(main())
@@ -192,10 +156,12 @@ def test_no_connectable_path_stops_the_loop(monkeypatch):
 def test_pending_read_fails_without_connectable_path(monkeypatch):
     async def main():
         client = make_client(FakeBleakClient(), monkeypatch)
+        monkeypatch.setattr(client_module, "CONNECT_TIMEOUT", 0.05)
+        monkeypatch.setattr(client_module, "RETRY_DELAY", 0.01)
         client.ble_device_callback = lambda: None
         try:
             await client.read(UUIDs.MACHINE_STATUS, timeout=5)
-        except ConnectionError:
+        except client_module.NotSent:
             return "failed"
 
     assert run(main()) == "failed"
@@ -312,6 +278,8 @@ def test_statistics_not_ready(monkeypatch):
 def test_reads_fail_without_connection(monkeypatch):
     async def main():
         client = make_client(FakeBleakClient(), monkeypatch)
+        monkeypatch.setattr(client_module, "CONNECT_TIMEOUT", 0.05)
+        monkeypatch.setattr(client_module, "RETRY_DELAY", 0.01)
         client.ble_device_callback = lambda: None
         stats = await client.read_statistics_data()
         status = await client.read_machine_status()
@@ -325,10 +293,9 @@ def test_closed_client_refuses_commands(monkeypatch):
     async def main():
         client = make_client(FakeBleakClient(), monkeypatch)
         await client.close()
-        future = client.send(b"\x00\x01")
         try:
-            await future
-        except ConnectionError:
+            await client.write(b"\x00\x01", UUIDs.START_PRODUCT)
+        except client_module.NotSent:
             pass
         else:
             raise AssertionError("not refused")
@@ -354,3 +321,88 @@ def test_disconnect_allows_reconnect(monkeypatch):
         return first, reconnected
 
     assert run(main()) == ((False, False), True)
+
+
+def test_waits_for_a_connectable_path(monkeypatch):
+    """Right after power-on only a passive scanner may report the machine."""
+    fake = FakeBleakClient()
+
+    class Device:
+        address = "00:11:22:33:44:55"
+
+    lookups = []
+
+    def lookup():
+        lookups.append(1)
+        return Device() if len(lookups) >= 3 else None
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        monkeypatch.setattr(client_module, "RETRY_DELAY", 0.01)
+        client.ble_device_callback = lookup
+        connected = await client.wait_connected(timeout=5)
+        await client.close()
+        return connected, client.last_error
+
+    assert run(main()) == (True, None)
+    assert len(lookups) >= 3
+
+
+def test_timeout_before_sending_is_not_sent(monkeypatch):
+    """An operation that never reached the machine may be repeated."""
+
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+        client.ping = lambda *args: None
+        try:
+            await client.write(b"\x00\x01", UUIDs.START_PRODUCT, timeout=0.01)
+        except client_module.NotSent:
+            return "not sent"
+
+    assert run(main()) == "not sent"
+
+
+def test_timeout_while_sending_is_uncertain(monkeypatch):
+    """A write that timed out while running may have reached the machine."""
+    fake = FakeBleakClient()
+
+    async def slow_write(uuid, data, response=False):
+        await asyncio.sleep(0.05)
+
+    fake.write_gatt_char = slow_write
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        client.ping = lambda *args: None
+        client.client = fake
+        task = asyncio.ensure_future(
+            client.write(b"\x00\x01", UUIDs.START_PRODUCT, timeout=0.01)
+        )
+        await asyncio.sleep(0)
+        await client._process_queue()
+        try:
+            await task
+        except client_module.NotSent:
+            return "not sent"
+        except TimeoutError:
+            return "uncertain"
+
+    assert run(main()) == "uncertain"
+
+
+def test_read_errors_are_logged_not_raised(monkeypatch):
+    fake = FakeBleakClient()
+
+    async def failing_read(uuid):
+        raise client_module.BleakError("read not permitted")
+
+    fake.read_gatt_char = failing_read
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        status = await client.read_machine_status()
+        statistics = await client.read_statistics_data()
+        await client.close()
+        return status, statistics
+
+    assert run(main()) == (None, None)

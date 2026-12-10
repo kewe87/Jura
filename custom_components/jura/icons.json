@@ -22,6 +22,12 @@
       "filter_alert": {
         "default": "mdi:air-filter"
       },
+      "in_range": {
+        "default": "mdi:bluetooth",
+        "state": {
+          "off": "mdi:bluetooth-off"
+        }
+      },
       "insert_tray": {
         "default": "mdi:tray"
       }
