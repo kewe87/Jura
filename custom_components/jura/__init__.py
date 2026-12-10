@@ -151,3 +151,19 @@ async def async_remove_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> Non
     ir.async_delete_issue(
         hass, DOMAIN, f"{ISSUE_NO_CONNECTABLE_PATH}_{entry.entry_id}"
     )
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> bool:
+    """Migrate old entries."""
+    if entry.version > 1:
+        return False
+
+    if entry.minor_version < 2:
+        # 1.1: no unique id, bluetooth discovery needs it to find the entry
+        unique_id = entry.unique_id or entry.data[CONF_MAC].upper()
+        hass.config_entries.async_update_entry(
+            entry, unique_id=unique_id, minor_version=2
+        )
+        _LOGGER.debug("Migrated %s to version 1.2", entry.entry_id)
+
+    return True

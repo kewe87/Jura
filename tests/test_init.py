@@ -125,6 +125,47 @@ async def test_setup_unsupported_model(
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
+async def test_migrate_unique_id(
+    hass: HomeAssistant,
+    enable_bluetooth: None,
+    connector: Connector,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Entries of 1.2 get a unique id, entity ids stay the same."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="", data={CONF_MAC: MAC}, version=1, minor_version=1
+    )
+    entry.add_to_hass(hass)
+    entity_registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "AABBCCDDEEFF_total_product",
+        suggested_object_id="aabbccddeeff_total_product",
+        config_entry=entry,
+    )
+    inject(hass, service_info())
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.unique_id == MAC
+    assert entry.minor_version == 2
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.aabbccddeeff_total_product").state == "1234"
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_migrate_future_version(
+    hass: HomeAssistant, enable_bluetooth: None
+) -> None:
+    """Entries of a newer version are not touched."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_MAC: MAC}, version=2)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
 def patch_timeout():
     """Do not wait 10 s for an advertisement."""
     from unittest.mock import patch
