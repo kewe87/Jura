@@ -50,13 +50,14 @@ class Device:
         alerts: dict[int, str],
         key: int,
         device: BLEDevice,
+        ble_device_callback: Callable[[], BLEDevice | None] | None = None,
     ):
         self.name = name
         self.model = model
         self.products = products
         self.alerts = alerts
 
-        self.client = Client(device, self.set_connected, key)
+        self.client = Client(device, self.set_connected, key, ble_device_callback)
 
         self.connected = False
         self.conn_info = {"mac": device.address}

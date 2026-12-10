@@ -41,6 +41,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             machine["alerts"],
             machine["key"],
             service_info.device,
+            # look up a connectable path (adapter or active proxy) right
+            # before every connection attempt
+            lambda: bluetooth.async_ble_device_from_address(
+                hass, entry.data["mac"], connectable=True
+            ),
         )
         device.update_ble(service_info.advertisement)
 

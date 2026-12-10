@@ -159,3 +159,106 @@ def test_late_result_after_caller_gave_up(monkeypatch):
             return "timeout"
 
     assert run(main()) == "timeout"
+
+
+def test_replaced_command_resolves_future(monkeypatch):
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+        client.ping = lambda: None
+        first = client.send(b"\x00\x01")
+        second = client.send(b"\x00\x02")
+        return first.done() and first.result() is None, second.done()
+
+    assert run(main()) == (True, False)
+
+
+def test_no_connectable_path_stops_the_loop(monkeypatch):
+    fake = FakeBleakClient()
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        client.ble_device_callback = lambda: None
+        connected = await client.wait_connected(timeout=5)
+        return connected, client.last_error, client.ping_task, client.ping_time
+
+    connected, error, task, ping_time = run(main())
+    assert connected is False
+    assert error == client_module.ERROR_NO_CONNECTABLE_PATH
+    assert task is None
+    assert ping_time == 0
+    assert fake.ops == []
+
+
+def test_pending_read_fails_without_connectable_path(monkeypatch):
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+        client.ble_device_callback = lambda: None
+        try:
+            await client.read(UUIDs.MACHINE_STATUS, timeout=5)
+        except ConnectionError:
+            return "failed"
+
+    assert run(main()) == "failed"
+
+
+def test_connect_uses_current_device(monkeypatch):
+    fake = FakeBleakClient()
+    used = []
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+
+        async def establish_connection(cls, device, name, **kwargs):
+            used.append(device.address)
+            assert kwargs["ble_device_callback"]() is proxy_device
+            return fake
+
+        monkeypatch.setattr(
+            client_module, "establish_connection", establish_connection
+        )
+
+        class ProxyDevice:
+            address = "00:11:22:33:44:55"
+
+        proxy_device = ProxyDevice()
+        client.ble_device_callback = lambda: proxy_device
+        assert await client.wait_connected(timeout=5)
+        assert client.is_connected
+        assert client.device is proxy_device
+        await client.close()
+        return client.is_connected, fake.is_connected
+
+    assert run(main()) == (False, False)
+    assert used == ["00:11:22:33:44:55"]
+
+
+def test_failed_connection_backs_off(monkeypatch):
+    attempts = []
+    sleeps = []
+
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+
+        async def establish_connection(*args, **kwargs):
+            attempts.append(1)
+            raise client_module.BleakError("out of slots")
+
+        real_sleep = asyncio.sleep
+
+        async def fake_sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) >= 5:
+                client.ping_cancel()
+            await real_sleep(0)
+
+        monkeypatch.setattr(
+            client_module, "establish_connection", establish_connection
+        )
+        monkeypatch.setattr(client_module.asyncio, "sleep", fake_sleep)
+        connected = await client.wait_connected(timeout=5)
+        return connected, client.last_error
+
+    connected, error = run(main())
+    assert connected is False
+    assert error == client_module.ERROR_CONNECT_FAILED
+    assert sleeps[:5] == [2, 4, 8, 15, 15]

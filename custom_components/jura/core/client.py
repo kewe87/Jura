@@ -1,11 +1,18 @@
+"""BLE client for JURA coffee machines."""
+
+from __future__ import annotations
+
 import asyncio
+from collections import deque
+from collections.abc import Callable
+import contextlib
+from dataclasses import dataclass, field
 import logging
 import time
-from collections import deque
-from dataclasses import dataclass, field
-from typing import Callable
 
-from bleak import BLEDevice, BleakClient, BleakError
+from bleak import BleakClient
+from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 
 from . import encryption
@@ -24,8 +31,17 @@ TICK = 1
 OP_TIMEOUT = 30
 # max time to wait for the connection when a read is requested
 CONNECT_TIMEOUT = 20
+# pause between connection attempts, doubled after every failure
+RETRY_DELAY = 1
+MAX_RETRY_DELAY = 15
 
 HEARTBEAT = bytes([0x00, 0x7F, 0x80])
+
+# reasons for the last failed connection, see Client.last_error
+ERROR_NO_CONNECTABLE_PATH = "no_connectable_path"
+ERROR_CONNECT_FAILED = "connect_failed"
+
+type BLEDeviceCallback = Callable[[], BLEDevice | None]
 
 
 class UUIDs:
@@ -53,11 +69,16 @@ class Operation:
     # fire-and-forget commands are replaced by a newer one for the same uuid
     replaceable: bool = False
     expires: float = 0
-    future: asyncio.Future | None = field(default=None, repr=False)
+    future: asyncio.Future[bytes | None] | None = field(default=None, repr=False)
 
     @property
     def is_read(self) -> bool:
+        """Return True for a read operation."""
         return self.data is None
+
+
+class CommandExpired(TimeoutError):
+    """A queued command was not sent in time."""
 
 
 class Client:
@@ -66,84 +87,154 @@ class Client:
     A single loop owns the GATT connection. Every read and write goes through
     a queue executed by this loop, so heartbeats, commands and polling never
     run concurrently on the connection.
+
+    The BLE device is looked up through ``ble_device_callback`` right before
+    every connection attempt. In Home Assistant this returns the device of a
+    connectable scanner (adapter or active proxy), even when the machine was
+    discovered through a passive one, or None when no connectable scanner
+    hears the machine.
     """
 
-    def __init__(self, device: BLEDevice, callback: Callable = None, key: int = None):
+    def __init__(
+        self,
+        device: BLEDevice,
+        callback: Callable[[bool], None] | None = None,
+        key: int = 0,
+        ble_device_callback: BLEDeviceCallback | None = None,
+    ) -> None:
+        """Initialize the client."""
         self.device = device
         self.callback = callback
         self.client: BleakClient | None = None
         self.key = key
+        self.ble_device_callback = ble_device_callback
 
-        self.ping_task: asyncio.Task | None = None
-        self.ping_time = 0
+        self.ping_task: asyncio.Task[None] | None = None
+        self.ping_time = 0.0
+        self.last_error: str | None = None
 
         self.queue: deque[Operation] = deque()
         self.wake = asyncio.Event()
         self.connected = asyncio.Event()
 
-    def ping(self):
-        """Keep (or open) the connection for ACTIVE_TIME seconds."""
-        self.ping_time = time.time() + ACTIVE_TIME
+    @property
+    def is_connected(self) -> bool:
+        """Return True while a GATT connection is open."""
+        return self.connected.is_set()
+
+    def ping(self, active_time: float = ACTIVE_TIME) -> None:
+        """Keep (or open) the connection for ``active_time`` seconds."""
+        self.ping_time = max(self.ping_time, time.time() + active_time)
 
         if not self.ping_task:
             self.ping_task = asyncio.get_running_loop().create_task(
-                self._ping_loop()
+                self._ping_loop(), name=f"jura {self.device.address}"
             )
 
-    def ping_cancel(self):
+    def ping_cancel(self) -> None:
         """Close the connection as soon as possible."""
         self.ping_time = 0
         self.wake.set()
 
-    def send(self, data: bytes, uuid: str = UUIDs.START_PRODUCT):
+    async def close(self) -> None:
+        """Close the connection and wait until the loop has stopped."""
+        self.ping_cancel()
+        if task := self.ping_task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._fail_pending()
+
+    def send(
+        self, data: bytes, uuid: str = UUIDs.START_PRODUCT
+    ) -> asyncio.Future[bytes | None]:
         """Queue a fire-and-forget command.
 
         A newer command for the same characteristic replaces a pending one,
         and a command not sent within COMMAND_TIME seconds is dropped.
+
+        The returned future may be awaited for feedback: it resolves when the
+        command was written or replaced by a newer one, and raises when the
+        write failed or the command expired.
         """
         for op in list(self.queue):
             if op.replaceable and op.uuid == uuid:
                 self.queue.remove(op)
+                if op.future and not op.future.done():
+                    op.future.set_result(None)
 
+        future: asyncio.Future[bytes | None] = (
+            asyncio.get_running_loop().create_future()
+        )
         self.queue.append(
             Operation(
                 uuid=uuid,
                 data=bytes(data),
                 replaceable=True,
                 expires=time.time() + COMMAND_TIME,
+                future=future,
             )
         )
         self.ping()
         self.wake.set()
+        return future
 
-    async def write(self, data: bytes, uuid: str, timeout: float = OP_TIMEOUT):
+    async def write(
+        self, data: bytes, uuid: str, timeout: float = OP_TIMEOUT
+    ) -> None:
         """Queue a write and wait for its result. Raises on GATT error."""
         await self._run(Operation(uuid=uuid, data=bytes(data)), timeout)
 
-    async def read(self, uuid: str, decrypt: bool = False, timeout: float = OP_TIMEOUT):
+    async def read(
+        self, uuid: str, decrypt: bool = False, timeout: float = OP_TIMEOUT
+    ) -> bytes | None:
         """Queue a read and wait for its (optionally decrypted) value."""
         return await self._run(Operation(uuid=uuid, decrypt=decrypt), timeout)
 
     async def wait_connected(self, timeout: float = CONNECT_TIMEOUT) -> bool:
-        """Open the connection if needed and wait until it is ready."""
-        self.ping()
-        try:
-            await asyncio.wait_for(self.connected.wait(), timeout)
-            return True
-        except asyncio.TimeoutError:
-            return False
+        """Open the connection if needed and wait until it is ready.
 
-    async def _run(self, op: Operation, timeout: float):
-        op.future = asyncio.get_running_loop().create_future()
+        Returns early with False when the connection loop gave up, for
+        example because no connectable scanner hears the machine.
+        """
+        self.ping()
+        if self.connected.is_set():
+            return True
+
+        waiter = asyncio.ensure_future(self.connected.wait())
+        waits: set[asyncio.Future[object]] = {waiter}
+        if self.ping_task:
+            waits.add(self.ping_task)
+        try:
+            await asyncio.wait(
+                waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            waiter.cancel()
+        return self.connected.is_set()
+
+    def _resolve_device(self) -> BLEDevice | None:
+        if self.ble_device_callback is None:
+            return self.device
+        if device := self.ble_device_callback():
+            self.device = device
+        return device
+
+    async def _run(self, op: Operation, timeout: float) -> bytes | None:
+        future: asyncio.Future[bytes | None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        op.future = future
         self.queue.append(op)
         self.ping()
         self.wake.set()
-        return await asyncio.wait_for(op.future, timeout)
+        return await asyncio.wait_for(future, timeout)
 
-    async def _execute(self, op: Operation):
-        if op.is_read:
-            data = await self.client.read_gatt_char(op.uuid)
-            if op.decrypt and self.key is not None:
+    async def _execute(self, op: Operation) -> bytes | None:
+        assert self.client is not None
+        if op.data is None:
+            data = bytes(await self.client.read_gatt_char(op.uuid))
+            if op.decrypt:
                 return encryption.encdec(list(data), self.key)
             return data
 
@@ -152,7 +243,7 @@ class Client:
         )
         return None
 
-    async def _process_queue(self):
+    async def _process_queue(self) -> None:
         while self.queue:
             op = self.queue.popleft()
 
@@ -161,6 +252,8 @@ class Client:
 
             if op.replaceable and time.time() > op.expires:
                 _LOGGER.debug("command expired: %s", op)
+                if op.future:
+                    op.future.set_exception(CommandExpired())
                 continue
 
             try:
@@ -178,7 +271,8 @@ class Client:
             if op.future and not op.future.done():
                 op.future.set_result(result)
 
-    async def _heartbeat(self):
+    async def _heartbeat(self) -> None:
+        assert self.client is not None
         # important dummy write to keep the connection
         # https://github.com/Jutta-Proto/protocol-bt-cpp?tab=readme-ov-file#heartbeat
         try:
@@ -192,45 +286,78 @@ class Client:
             if not self.client.is_connected:
                 raise
 
-    async def _wait_tick(self):
-        try:
+    async def _wait_tick(self) -> None:
+        with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.wake.wait(), TICK)
-        except asyncio.TimeoutError:
-            pass
         self.wake.clear()
 
-    async def _ping_loop(self):
-        while time.time() < self.ping_time:
-            try:
-                self.client = await establish_connection(
-                    BleakClient, self.device, self.device.address
-                )
-                self.connected.set()
-                if self.callback:
-                    self.callback(True)
+    async def _ping_loop(self) -> None:
+        delay: float = RETRY_DELAY
+        try:
+            while time.time() < self.ping_time:
+                device = self._resolve_device()
+                if device is None:
+                    # no adapter or active proxy hears the machine right now,
+                    # retrying is pointless until it shows up again
+                    _LOGGER.debug(
+                        "%s: no connectable Bluetooth path", self.device.address
+                    )
+                    self.last_error = ERROR_NO_CONNECTABLE_PATH
+                    self.ping_time = 0
+                    break
 
-                last_heartbeat = 0
-                while time.time() < self.ping_time:
-                    if not self.client.is_connected:
-                        # the machine dropped the connection: connect again
-                        # instead of using a dead client until ping_time ends
-                        _LOGGER.debug("connection lost, reconnecting")
-                        break
+                if await self._connection(device):
+                    delay = RETRY_DELAY
+                else:
+                    delay = min(delay * 2, MAX_RETRY_DELAY)
 
-                    await self._process_queue()
+                if time.time() < self.ping_time:
+                    await asyncio.sleep(delay)
+        finally:
+            self._fail_pending()
+            self.ping_task = None
 
-                    if time.time() - last_heartbeat >= HEARTBEAT_INTERVAL:
-                        await self._heartbeat()
-                        last_heartbeat = time.time()
+    async def _connection(self, device: BLEDevice) -> bool:
+        """Connect once and run the queue until the connection ends.
 
-                    await self._wait_tick()
-            except TimeoutError:
-                pass
-            except BleakError as e:
-                _LOGGER.debug("ping error", exc_info=e)
-            except Exception as e:
-                _LOGGER.warning("ping error", exc_info=e)
+        Returns True when a connection was established.
+        """
+        established = False
+        try:
+            self.client = await establish_connection(
+                BleakClient,
+                device,
+                device.address,
+                ble_device_callback=lambda: self._resolve_device() or device,
+            )
+            established = True
+            self.last_error = None
+            self.connected.set()
+            if self.callback:
+                self.callback(True)
 
+            last_heartbeat = 0.0
+            while time.time() < self.ping_time:
+                if not self.client.is_connected:
+                    # the machine dropped the connection: connect again
+                    # instead of using a dead client until ping_time ends
+                    _LOGGER.debug("connection lost, reconnecting")
+                    break
+
+                await self._process_queue()
+
+                if time.time() - last_heartbeat >= HEARTBEAT_INTERVAL:
+                    await self._heartbeat()
+                    last_heartbeat = time.time()
+
+                await self._wait_tick()
+        except (TimeoutError, BleakError):
+            _LOGGER.debug("connection error", exc_info=True)
+        except Exception:
+            _LOGGER.warning("connection error", exc_info=True)
+        finally:
+            if not established:
+                self.last_error = ERROR_CONNECT_FAILED
             self.connected.clear()
 
             if self.client:
@@ -243,19 +370,16 @@ class Client:
             if self.callback:
                 self.callback(False)
 
-            await asyncio.sleep(1)
+        return established
 
-        self._fail_pending()
-        self.ping_task = None
-
-    def _fail_pending(self):
+    def _fail_pending(self) -> None:
         while self.queue:
             op = self.queue.popleft()
             if op.future and not op.future.done():
                 op.future.set_exception(ConnectionError("connection closed"))
 
     async def read_statistics_data(
-        self, timeout: int = 20, retries: int = 30
+        self, timeout: int = CONNECT_TIMEOUT, retries: int = 30
     ) -> bytes | None:
         """Read statistics data from the device."""
         _LOGGER.debug("Reading Jura statistics...")
@@ -279,7 +403,7 @@ class Client:
                     break
                 await asyncio.sleep(0.8)
             else:
-                _LOGGER.error("Device not ready for statistics reading")
+                _LOGGER.info("Device not ready for statistics reading")
                 return None
 
             # Read statistics data
@@ -299,14 +423,15 @@ class Client:
 
         try:
             data = await self.read(UUIDs.MACHINE_STATUS, decrypt=True)
-            _LOGGER.debug(f"Machine status data: {data}")
+            _LOGGER.debug("Machine status data: %s", data)
             return data
         except Exception as e:
-            _LOGGER.warning("Error reading machine status", exc_info=e)
+            _LOGGER.info("Error reading machine status", exc_info=e)
             return None
 
 
-def encrypt(data: bytes | list, key: int) -> bytes:
-    data = bytearray(data)
-    data[0] = key
-    return encryption.encdec(data, key)
+def encrypt(data: bytes | bytearray | list[int], key: int) -> bytes:
+    """Encrypt data, the first byte is replaced by the key."""
+    buf = bytearray(data)
+    buf[0] = key
+    return encryption.encdec(buf, key)
