@@ -124,6 +124,7 @@ class JuraSignalStrengthSensor(JuraEntity, SensorEntity):
     _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
+    _listen_to_advertisements = True
 
     @property
     def native_value(self) -> int | None:

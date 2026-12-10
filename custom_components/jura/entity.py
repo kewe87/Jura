@@ -40,6 +40,8 @@ class JuraEntity(Entity):
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    # update on every advertisement, not only on state changes
+    _listen_to_advertisements = False
 
     def __init__(self, device: Device, attr: str) -> None:
         """Initialize the entity."""
@@ -59,6 +61,12 @@ class JuraEntity(Entity):
         """Write the state on every change of the machine."""
         await super().async_added_to_hass()
         self.async_on_remove(self.device.add_listener(self.async_write_ha_state))
+        if self._listen_to_advertisements:
+            self.async_on_remove(
+                self.device.add_listener(
+                    self.async_write_ha_state, advertisements=True
+                )
+            )
 
 
 class JuraCoordinatorEntity(CoordinatorEntity[JuraCoordinator]):

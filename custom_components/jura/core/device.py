@@ -103,6 +103,7 @@ class Device:
         self.product: Product | None = None
         self.values: dict[str, int] = {}
         self._listeners: list[Callable[[], None]] = []
+        self._advertisement_listeners: list[Callable[[], None]] = []
 
         self.statistics = Statistics()
         self.active_alerts: dict[int, str] = {}
@@ -116,12 +117,21 @@ class Device:
     def key(self, key: int) -> None:
         self.client.key = key
 
-    def add_listener(self, handler: Callable[[], None]) -> Callable[[], None]:
-        """Call handler on every state change, returns a remove function."""
-        self._listeners.append(handler)
+    def add_listener(
+        self, handler: Callable[[], None], *, advertisements: bool = False
+    ) -> Callable[[], None]:
+        """Call handler on every state change, returns a remove function.
+
+        With advertisements=True the handler is called on new advertisements
+        instead, they can arrive often when several scanners hear the machine.
+        """
+        listeners = (
+            self._advertisement_listeners if advertisements else self._listeners
+        )
+        listeners.append(handler)
 
         def remove() -> None:
-            self._listeners.remove(handler)
+            listeners.remove(handler)
 
         return remove
 
@@ -133,7 +143,8 @@ class Device:
         """Remember the last advertisement."""
         self.rssi = rssi
         self.last_seen = last_seen
-        self._notify()
+        for handler in list(self._advertisement_listeners):
+            handler()
 
     def set_available(self, available: bool) -> None:
         """Set whether the machine is in Bluetooth range."""

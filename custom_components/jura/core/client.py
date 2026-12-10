@@ -72,11 +72,6 @@ class Operation:
     expires: float = 0
     future: asyncio.Future[bytes | None] | None = field(default=None, repr=False)
 
-    @property
-    def is_read(self) -> bool:
-        """Return True for a read operation."""
-        return self.data is None
-
 
 class CommandExpired(TimeoutError):
     """A queued command was not sent in time."""
