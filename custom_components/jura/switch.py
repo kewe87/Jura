@@ -1,37 +1,65 @@
-import asyncio
+"""Switch to open or close the Bluetooth connection."""
+
+from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DOMAIN
-from .core.entity import JuraEntity
+from .const import DOMAIN
+from .coordinator import JuraConfigEntry
+from .core.client import ERROR_NO_CONNECTABLE_PATH
+from .entity import JuraEntity
+
+PARALLEL_UPDATES = 1
+
+# how long turning on waits for the connection
+CONNECT_TIMEOUT = 20
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, add_entities: AddEntitiesCallback
-):
-    device = hass.data[DOMAIN][config_entry.entry_id]
-
-    add_entities([JuraSwitch(device, "connection")])
+    hass: HomeAssistant,
+    entry: JuraConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the connection switch."""
+    async_add_entities([JuraSwitch(entry.runtime_data.device, "connection")])
 
 
 class JuraSwitch(JuraEntity, SwitchEntity):
-    def internal_update(self):
-        self._attr_is_on = self.device.connected
+    """Connection to the machine.
 
-        if self.hass:
-            self._async_write_ha_state()
+    Turning it on connects for two minutes (extended by every use), turning
+    it off disconnects, for example to use the J.O.E. app.
+    """
 
-    async def async_turn_on(self) -> None:
-        self.device.client.ping()
-        for _ in range(5):
-            if not self.device.connected:
-                await asyncio.sleep(1)
+    _attr_entity_category = EntityCategory.CONFIG
 
-    async def async_turn_off(self) -> None:
-        self.device.client.ping_cancel()
-        for _ in range(5):
-            if self.device.connected:
-                await asyncio.sleep(1)
+    @property
+    def is_on(self) -> bool:
+        """Return True while connected."""
+        return self.device.connected
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Connect to the machine."""
+        client = self.device.client
+        if await client.wait_connected(CONNECT_TIMEOUT):
+            return
+        key = (
+            "no_connectable_path"
+            if client.last_error == ERROR_NO_CONNECTABLE_PATH
+            else "cannot_connect"
+        )
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=key,
+            translation_placeholders={"name": self.device.name},
+        )
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disconnect from the machine."""
+        await self.device.client.close()

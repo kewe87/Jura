@@ -1,17 +1,28 @@
+"""Model of a JURA coffee machine."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, TypedDict
+from typing import Any, TypedDict
 from zipfile import ZipFile
 
+from bleak.backends.device import BLEDevice
 import xmltodict
-from bleak import AdvertisementData, BLEDevice
 
-from .client import Client
+from .client import COMMAND_TIME, BLEDeviceCallback, Client, CommandExpired
 
 _LOGGER = logging.getLogger(__name__)
 
-COMMAND_TIME = 15
+# Bluetooth SIG company identifier used by the JURA Smart Connect dongle
+MANUFACTURER_ID = 171
+# key, versions, unused, article number (bytes 4-5)
+MIN_MANUFACTURER_DATA = 6
+
 SELECTS = [
     "product",  # 1
     "grinder_ratio",  # 2
@@ -27,94 +38,134 @@ NUMBERS = [
     "milk_break",  # 11
 ]
 
+type Product = dict[str, Any]
+
 
 class Attribute(TypedDict, total=False):
+    """State of a select or number."""
+
     options: list[str]
-    default: str
+    default: str | None
 
     min: int
     max: int
     step: int
     value: int
 
-    is_on: bool
-    extra: dict
+
+class Machine(TypedDict):
+    """Machine description from the J.O.E. resources."""
+
+    model: str
+    products: list[Product]
+    alerts: dict[int, str]
+    key: int
+
+
+@dataclass
+class Statistics:
+    """Product counters of the machine."""
+
+    total_products: int | None = None
+    product_counts: dict[str, int] = field(default_factory=dict)
 
 
 class Device:
+    """A JURA coffee machine."""
+
     def __init__(
         self,
         name: str,
         model: str,
-        products: list,
+        products: list[Product],
         alerts: dict[int, str],
         key: int,
         device: BLEDevice,
-        ble_device_callback: Callable[[], BLEDevice | None] | None = None,
-    ):
+        ble_device_callback: BLEDeviceCallback | None = None,
+    ) -> None:
+        """Initialize the machine."""
         self.name = name
         self.model = model
         self.products = products
         self.alerts = alerts
 
         self.client = Client(device, self.set_connected, key, ble_device_callback)
+        self.mac: str = device.address
 
         self.connected = False
-        self.conn_info = {"mac": device.address}
+        # True while Home Assistant receives advertisements of the machine
+        self.available = True
+        self.rssi: int | None = None
+        self.last_seen: datetime | None = None
 
         self.options = get_options(self.products)
 
-        self.product = None
-        self.values = None
-        self.updates_connect: list = []
-        self.updates_product: list = []
-        self.updates_statistics = []
-        self.updates_alerts = []
-        self.statistics = {"total_products": None, "product_counts": {}}
-        self.active_alerts = {}
+        self.product: Product | None = None
+        self.values: dict[str, int] = {}
+        self._listeners: list[Callable[[], None]] = []
+
+        self.statistics = Statistics()
+        self.active_alerts: dict[int, str] = {}
 
     @property
-    def mac(self) -> str:
-        return self.client.device.address
+    def key(self) -> int:
+        """Return the encryption key."""
+        return self.client.key
 
-    def register_update(self, attr: str, handler: Callable):
-        if attr == "product":
-            return
-        elif attr == "connection":
-            self.updates_connect.append(handler)
-        else:
-            self.updates_product.append(handler)
+    @key.setter
+    def key(self, key: int) -> None:
+        self.client.key = key
 
-    def update_ble(self, advertisment: AdvertisementData):
-        self.conn_info["last_seen"] = datetime.now(timezone.utc)
-        self.conn_info["rssi"] = advertisment.rssi
+    def add_listener(self, handler: Callable[[], None]) -> Callable[[], None]:
+        """Call handler on every state change, returns a remove function."""
+        self._listeners.append(handler)
 
-        for handler in self.updates_connect:
+        def remove() -> None:
+            self._listeners.remove(handler)
+
+        return remove
+
+    def _notify(self) -> None:
+        for handler in list(self._listeners):
             handler()
 
-    def set_connected(self, connected: bool):
-        self.connected = connected
+    def update_ble(self, rssi: int | None, last_seen: datetime) -> None:
+        """Remember the last advertisement."""
+        self.rssi = rssi
+        self.last_seen = last_seen
+        self._notify()
 
-        for handler in self.updates_connect:
-            handler()
+    def set_available(self, available: bool) -> None:
+        """Set whether the machine is in Bluetooth range."""
+        if self.available != available:
+            self.available = available
+            self._notify()
+
+    def set_connected(self, connected: bool) -> None:
+        """Set the connection state, called by the client."""
+        if self.connected != connected:
+            self.connected = connected
+            self._notify()
 
     def selects(self) -> list[str]:
+        """Return the selects this machine supports."""
         products = str(self.products).lower()
         return [k for k in SELECTS if k in products]
 
     def numbers(self) -> list[str]:
+        """Return the numbers this machine supports."""
         products = str(self.products).lower()
         return [k for k in NUMBERS if k in products]
 
-    def attribute(self, attr: str) -> Attribute:
-        if attr == "connection":
-            return Attribute(is_on=self.connected, extra=self.conn_info)
+    def active_products(self) -> list[str]:
+        """Return the names of the products the machine offers."""
+        return [i["@Name"] for i in self.products if i.get("@Active") != "false"]
 
+    def attribute(self, attr: str) -> Attribute:
+        """Return the state of a select or number."""
         if attr == "product":
             return Attribute(
-                options=[
-                    i["@Name"] for i in self.products if i.get("@Active") != "false"
-                ],
+                options=self.active_products(),
                 default=self.product["@Name"] if self.product else None,
             )
 
@@ -127,56 +178,78 @@ class Device:
                 min=int(attribute["@Min"]),
                 max=int(attribute["@Max"]),
                 step=int(attribute["@Step"]),
-                value=int(attribute["@Value"]),
+                value=int(self.values.get(attr, attribute["@Value"])),
             )
 
-        default = attribute["@Default"]
+        default = self.values.get(attr)
+        items = attribute["ITEM"]
+        if default is None:
+            default = int(attribute["@Default"], 16)
         return Attribute(
-            options=[i["@Name"] for i in attribute["ITEM"]],
+            options=[i["@Name"] for i in items],
             default=next(
-                i["@Name"] for i in attribute["ITEM"] if i["@Value"] == default
+                (i["@Name"] for i in items if int(i["@Value"], 16) == default),
+                None,
             ),
         )
 
-    def select_option(self, attr: str, option: str):
+    def select_option(self, attr: str, option: str) -> None:
+        """Select an option of a select."""
         if attr == "product":
             self.select_product(option)
             return
 
         attribute = self.product and self.product.get(attr.upper())
         if not attribute:
-            return None
+            return
 
         value = next(i["@Value"] for i in attribute["ITEM"] if i["@Name"] == option)
         self.set_value(attr, int(value, 16))
 
-    def set_value(self, attr: str, value: int):
+    def set_value(self, attr: str, value: int) -> None:
+        """Set the value of a number or select of the selected product."""
+        # connect early, the user is going to make a product
         self.client.ping()
 
         self.values[attr] = value
+        self._notify()
 
-    def select_product(self, product: str):
+    def select_product(self, product: str) -> None:
+        """Select a product and reset its settings to the defaults."""
+        # connect early, the user is going to make a product
         self.client.ping()
 
         self.product = next(i for i in self.products if i["@Name"] == product)
         self.values = {}
+        self._notify()
 
-        # dispatch to all listeners
-        for handler in self.updates_product:
-            handler()
+    async def start_product(self) -> None:
+        """Make the selected product.
 
-    def start_product(self):
-        if self.product:
-            self.client.send(self.command())
+        Raises when the command could not be written to the machine.
+        """
+        if self.product is None:
+            raise ValueError("no product selected")
+        future = self.client.send(self.command())
+        try:
+            # the client drops the command if it is not sent in time, do not
+            # wait for a connection that never comes
+            await asyncio.wait_for(future, COMMAND_TIME)
+        except CommandExpired:
+            raise
+        except TimeoutError as err:
+            raise CommandExpired from err
 
     def command(self) -> bytes:
+        """Return the command to make the selected product."""
+        assert self.product is not None
         data = bytearray(18)
 
         # set product
         data[1] = int(self.product["@Code"], 16)
 
         for attr in SELECTS + NUMBERS:
-            attribute = self.product and self.product.get(attr.upper())
+            attribute = self.product.get(attr.upper())
             if not attribute:
                 continue
 
@@ -203,133 +276,101 @@ class Device:
         # need to be set or the machine will go into a half broken state
         data[17] = self.client.key
 
-        return data
+        return bytes(data)
 
-    # Add method to register statistics updates
-    def register_statistics_update(self, handler: Callable):
-        """Register a callback for statistics updates."""
-        self.updates_statistics.append(handler)
+    async def read_statistics(self) -> Statistics | None:
+        """Read the product counters, None if the machine did not answer."""
+        data = await self.client.read_statistics_data()
+        if data is None:
+            _LOGGER.debug("Failed to read statistics data")
+            return None
 
-    async def read_statistics(self, force_update: bool = False):
-        """Read statistics from the machine."""
+        statistics = parse_statistics(data, self.products)
+        if statistics is None:
+            return None
 
-        _LOGGER.debug("Reading Jura statistics...")
+        self.statistics = statistics
+        return statistics
 
-        # Read statistics data from client
-        decrypted_data = await self.client.read_statistics_data()
-        if decrypted_data is None:
-            _LOGGER.debug(
-                "Failed to read statistics data, returning existing statistics"
-            )
-            return self.statistics
-
-        # Convert all 3-byte chunks to integers
-        product_counts_array = []
-        for i in range(0, len(decrypted_data), 3):
-            if i + 3 <= len(decrypted_data):
-                # Convert 3 bytes to an integer
-                count = int.from_bytes(decrypted_data[i : i + 3], "big")
-                if count == 0xFFFF:  # means 0 it seems
-                    count = 0
-                product_counts_array.append(count)
-
-        # get total_count from first 3 bytes if available
-        total_count = (
-            product_counts_array[0]
-            if product_counts_array and product_counts_array[0] is not None
-            else None
-        )
-        _LOGGER.info(
-            f"Total coffee count from data: {total_count if total_count is not None else 'undefined'}"
-        )
-
-        # remove aberrant values if any
-        if total_count == 0 or total_count > 1000000:
-            _LOGGER.info(
-                "total 0 or too high, something's wrong, returning existing statistics"
-            )
-            return self.statistics
-
-        # get the names associated to the products counts
-        product_counts = {}
-        for i, count in enumerate(product_counts_array):
-            if i == 0:  # Skip the total
-                continue
-
-            product = next((p for p in self.products if int(p["@Code"], 16) == i), None)
-            if product:
-                product_counts[product["@Name"]] = count
-                _LOGGER.debug(
-                    f"Stat entry: Position {i} = {count} -> {product['@Name']}"
-                )
-            else:
-                _LOGGER.debug(f"No product found for code {i} with count {count}")
-
-        # Log the final counts at info log level
-        for product, count in product_counts.items():
-            _LOGGER.info(f"Product: {product}, Count: {count}")
-
-        # Save the statistics
-        self.statistics = {
-            "total_products": total_count,
-            "product_counts": product_counts,
-        }
-
-        # Notify all statistics listeners
-        _LOGGER.debug(f"Notifying {len(self.updates_statistics)} statistics listeners")
-        for handler in self.updates_statistics:
-            handler()
-
-        return self.statistics
-
-    def register_alert_update(self, handler: Callable):
-        """Register a callback for alert updates."""
-        self.updates_alerts.append(handler)
-        # Trigger an immediate update for the new handler
-        if self.active_alerts:
-            handler()
-
-    async def read_alerts(self) -> dict:
-        """Read alerts from the machine."""
-
-        # Read machine status data from client
+    async def read_alerts(self) -> dict[int, str] | None:
+        """Read the active alerts, None if the machine did not answer."""
         data = await self.client.read_machine_status()
         if data is None:
             _LOGGER.debug("Failed to read machine status data")
-            return self.active_alerts
+            return None
 
-        # Process alert bits
-        alerts = {}
-        for i in range((len(data) - 1) * 8):
-            offset_abs = (i >> 3) + 1
-            offset_byte = 7 - (i & 0b111)
-            if (data[offset_abs] >> offset_byte) & 0b1:
-                alerts[i] = alert = self.alerts.get(i, f"unknown alert {i}")
-                _LOGGER.debug(f"Alert active. Alert bit: {i} - {alert}")
-
-        # Save the alerts
-        self.active_alerts = alerts
-
-        # Notify all alert listeners
-        _LOGGER.debug(f"Notifying {len(self.updates_alerts)} alert listeners")
-        for handler in self.updates_alerts:
-            handler()
-
+        self.active_alerts = parse_alerts(data, self.alerts)
         return self.active_alerts
 
 
+def parse_statistics(data: bytes, products: list[Product]) -> Statistics | None:
+    """Parse the statistics characteristic, None for implausible data."""
+    # Convert all 3-byte chunks to integers
+    counts = []
+    for i in range(0, len(data) - 2, 3):
+        count = int.from_bytes(data[i : i + 3], "big")
+        if count == 0xFFFF:  # means 0 it seems
+            count = 0
+        counts.append(count)
+
+    total = counts[0] if counts else None
+    _LOGGER.debug("Total products from data: %s", total)
+
+    # remove aberrant values if any
+    if not total or total > 1000000:
+        _LOGGER.debug("Implausible total %s, ignoring statistics", total)
+        return None
+
+    # get the names associated to the products counts
+    product_counts = {}
+    for i, count in enumerate(counts[1:], start=1):
+        product = next((p for p in products if int(p["@Code"], 16) == i), None)
+        if product:
+            product_counts[product["@Name"]] = count
+
+    return Statistics(total_products=total, product_counts=product_counts)
+
+
+def parse_alerts(data: bytes, alerts: dict[int, str]) -> dict[int, str]:
+    """Parse the machine status characteristic into the active alerts."""
+    active = {}
+    for i in range((len(data) - 1) * 8):
+        offset_abs = (i >> 3) + 1
+        offset_byte = 7 - (i & 0b111)
+        if (data[offset_abs] >> offset_byte) & 0b1:
+            active[i] = alerts.get(i, f"unknown alert {i}")
+    return active
+
+
 class EmptyModel(Exception):
-    pass
+    """The advertisement does not contain a model."""
 
 
 class UnsupportedModel(Exception):
-    pass
+    """The model is not in the J.O.E. resources."""
 
 
-def get_machine(adv: bytes) -> dict | None:
-    model_id = int.from_bytes(adv[4:6], "little")
-    if model_id == 0:
+def is_complete(adv: bytes | None) -> bool:
+    """Return True if manufacturer data contains a model id.
+
+    Passive scanners may deliver the advertisement without (or with
+    truncated) manufacturer data.
+    """
+    return (
+        adv is not None
+        and len(adv) >= MIN_MANUFACTURER_DATA
+        and int.from_bytes(adv[4:6], "little") != 0
+    )
+
+
+def get_machine(adv: bytes) -> Machine:
+    """Return the machine description for manufacturer data.
+
+    Does blocking I/O, run it in an executor inside Home Assistant.
+    """
+    if not is_complete(adv):
         raise EmptyModel()
+    model_id = int.from_bytes(adv[4:6], "little")
 
     path = Path(__file__).parent / "resources.zip"
     with ZipFile(path) as f:
@@ -338,7 +379,7 @@ def get_machine(adv: bytes) -> dict | None:
             try:
                 line = next(i for i in txt.readlines() if i.startswith(prefix))
             except StopIteration:
-                raise UnsupportedModel(model_id)
+                raise UnsupportedModel(model_id) from None
             items = line.decode().split(";")
 
         dirname = f"documents/xml/{items[2].upper()}/"
@@ -351,19 +392,22 @@ def get_machine(adv: bytes) -> dict | None:
         with f.open(filename) as xml:
             raw = xmltodict.parse(xml.read())
             products = raw["JOE"]["PRODUCTS"]["PRODUCT"]
+            if isinstance(products, dict):
+                products = [products]
 
             try:
                 alerts = {
                     int(i["@Bit"]): i["@Name"] for i in raw["JOE"]["ALERTS"]["ALERT"]
                 }
-            except:
+            except (KeyError, TypeError):
                 alerts = {}
 
     # First byte is the encryption key
-    return {"model": items[1], "products": products, "alerts": alerts, "key": adv[0]}
+    return Machine(model=items[1], products=products, alerts=alerts, key=adv[0])
 
 
-def get_options(products: list[dict]) -> dict[str, list]:
+def get_options(products: list[Product]) -> dict[str, list[str]]:
+    """Return all options of every select over all products."""
     return {
         attr: list(
             {

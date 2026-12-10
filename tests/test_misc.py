@@ -232,7 +232,9 @@ def test_coffee_strength():
     device = make_device(b"*\x05\x08\x03\xfb;")
 
     select = JuraSelect(device, "coffee_strength")
-    assert select.name == "Jura Coffee Strength"
+    # the name comes from the translations, see test_init
+    assert select.translation_key == "coffee_strength"
+    assert select.has_entity_name
     assert select.available is False
     assert select.current_option is None
     assert select.options == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]

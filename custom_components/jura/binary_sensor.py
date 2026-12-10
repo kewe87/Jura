@@ -1,142 +1,106 @@
-import logging
+"""Binary sensors for the connection and the alerts of the machine."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import DOMAIN
-from .core.entity import JuraEntity
+from .coordinator import JuraConfigEntry, JuraCoordinator
+from .entity import JuraCoordinatorEntity, JuraEntity
 
-_LOGGER = logging.getLogger(__name__)
+# the coordinator reads the machine
+PARALLEL_UPDATES = 0
 
-# Define alert sensors with their expected alert names and configurations
-ALERT_SENSORS = [
-    # Maintenance alerts (these are normal maintenance operations)
-    {
-        "name_pattern": "insert tray",
-        "type": "insert_tray",
-        "display_name": "Insert Tray",
-        "icon": "mdi:tray",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "fill water",
-        "type": "fill_water",
-        "display_name": "Fill Water",
-        "icon": "mdi:water",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "empty grounds",
-        "type": "empty_grounds",
-        "display_name": "Empty Grounds",
-        "icon": "mdi:delete",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "empty tray",
-        "type": "empty_tray",
-        "display_name": "Empty Tray",
-        "icon": "mdi:tray-alert",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    # Service alerts (require cleaning or filter replacement)
-    {
-        "name_pattern": "cleaning alert",
-        "type": "cleaning_alert",
-        "display_name": "Cleaning Needed",
-        "icon": "mdi:washing-machine",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "filter alert",
-        "type": "filter_alert",
-        "display_name": "Filter Change Needed",
-        "icon": "mdi:air-filter",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "cappu rinse alert",
-        "type": "cappu_rinse_alert",
-        "display_name": "Milk System Rinse Needed",
-        "icon": "mdi:cup-water",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
-    {
-        "name_pattern": "cappu clean alert",
-        "type": "cappu_clean_alert",
-        "display_name": "Milk System Cleaning Needed",
-        "icon": "mdi:cup-water",
-        "device_class": BinarySensorDeviceClass.PROBLEM,
-        "entity_category": EntityCategory.DIAGNOSTIC,
-    },
+
+@dataclass(frozen=True, kw_only=True)
+class JuraAlertDescription(BinarySensorEntityDescription):
+    """Alert, matched by a part of the alert name in the machine file."""
+
+    name_pattern: str
+
+
+def _alert(key: str, pattern: str) -> JuraAlertDescription:
+    return JuraAlertDescription(
+        key=f"alert_{key}",
+        translation_key=key,
+        name_pattern=pattern,
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    )
+
+
+ALERTS = [
+    # maintenance
+    _alert("insert_tray", "insert tray"),
+    _alert("fill_water", "fill water"),
+    _alert("empty_grounds", "empty grounds"),
+    _alert("empty_tray", "empty tray"),
+    # service
+    _alert("cleaning_alert", "cleaning alert"),
+    _alert("filter_alert", "filter alert"),
+    _alert("cappu_rinse_alert", "cappu rinse alert"),
+    _alert("cappu_clean_alert", "cappu clean alert"),
 ]
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, add_entities: AddEntitiesCallback
-):
-    device = hass.data[DOMAIN][config_entry.entry_id]
+    hass: HomeAssistant,
+    entry: JuraConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the binary sensors."""
+    coordinator = entry.runtime_data
+    entities: list[BinarySensorEntity] = [
+        JuraConnectionSensor(coordinator.device, "connection")
+    ]
+    entities.extend(JuraAlertBinarySensor(coordinator, alert) for alert in ALERTS)
+    async_add_entities(entities)
 
-    # Create connection sensor
-    entities: list = [JuraSensor(device, "connection")]
 
-    # Create alert binary sensors
-    for alert_info in ALERT_SENSORS:
-        entities.append(JuraAlertBinarySensor(device, alert_info))
+class JuraConnectionSensor(JuraEntity, BinarySensorEntity):
+    """Whether Home Assistant is connected to the machine right now."""
 
-    add_entities(entities)
-
-
-class JuraSensor(JuraEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def internal_update(self):
-        self._attr_is_on = self.device.connected
-        self._attr_extra_state_attributes = self.device.conn_info
+    @property
+    def available(self) -> bool:
+        """Always available, it shows the connection state."""
+        return True
 
-        if self.hass:
-            self._async_write_ha_state()
+    @property
+    def is_on(self) -> bool:
+        """Return True while connected."""
+        return self.device.connected
 
 
-class JuraAlertBinarySensor(JuraEntity, BinarySensorEntity):
-    """Binary sensor for Jura alerts."""
+class JuraAlertBinarySensor(JuraCoordinatorEntity, BinarySensorEntity):
+    """On while the machine reports the alert."""
 
-    def __init__(self, device, alert_info: dict):
+    entity_description: JuraAlertDescription
+
+    def __init__(
+        self, coordinator: JuraCoordinator, description: JuraAlertDescription
+    ) -> None:
         """Initialize the sensor."""
-        # Store name pattern before calling super().__init__
-        self._name_pattern = alert_info["name_pattern"].lower()
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+        # the translation key of the description, not the unique id key
+        self._attr_translation_key = description.translation_key
 
-        super().__init__(device, f"alert_{alert_info['type']}")
-
-        self._attr_name = f"{device.name} {alert_info['display_name']}"
-        self._attr_icon = alert_info["icon"]
-        self._attr_device_class = alert_info["device_class"]
-        self._attr_entity_category = alert_info["entity_category"]
-
-        # Register for updates on alerts
-        device.register_alert_update(self.internal_update)
-
-    def internal_update(self):
-        """Update the sensor state."""
-        # Check if any active alert's name contains our pattern
-        self._attr_is_on = any(
-            self._name_pattern in alert_name.lower()
-            for _, alert_name in self.device.active_alerts.items()
-        )
-
-        if self.hass:
-            self._async_write_ha_state()
+    @property
+    def is_on(self) -> bool | None:
+        """Return True if the alert is active."""
+        data = self.coordinator.data
+        if data is None:
+            return None
+        pattern = self.entity_description.name_pattern
+        return any(pattern in name.lower() for name in data.alerts.values())

@@ -112,6 +112,8 @@ class Client:
         self.ping_task: asyncio.Task[None] | None = None
         self.ping_time = 0.0
         self.last_error: str | None = None
+        # set by close(), no new connections after that
+        self.closed = False
 
         self.queue: deque[Operation] = deque()
         self.wake = asyncio.Event()
@@ -124,6 +126,8 @@ class Client:
 
     def ping(self, active_time: float = ACTIVE_TIME) -> None:
         """Keep (or open) the connection for ``active_time`` seconds."""
+        if self.closed:
+            return
         self.ping_time = max(self.ping_time, time.time() + active_time)
 
         if not self.ping_task:
@@ -137,7 +141,8 @@ class Client:
         self.wake.set()
 
     async def close(self) -> None:
-        """Close the connection and wait until the loop has stopped."""
+        """Close the connection for good and wait until the loop has stopped."""
+        self.closed = True
         self.ping_cancel()
         if task := self.ping_task:
             task.cancel()
@@ -157,15 +162,19 @@ class Client:
         command was written or replaced by a newer one, and raises when the
         write failed or the command expired.
         """
+        future: asyncio.Future[bytes | None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        if self.closed:
+            future.set_exception(ConnectionError("client closed"))
+            return future
+
         for op in list(self.queue):
             if op.replaceable and op.uuid == uuid:
                 self.queue.remove(op)
                 if op.future and not op.future.done():
                     op.future.set_result(None)
 
-        future: asyncio.Future[bytes | None] = (
-            asyncio.get_running_loop().create_future()
-        )
         self.queue.append(
             Operation(
                 uuid=uuid,
@@ -191,7 +200,7 @@ class Client:
         """Queue a read and wait for its (optionally decrypted) value."""
         return await self._run(Operation(uuid=uuid, decrypt=decrypt), timeout)
 
-    async def wait_connected(self, timeout: float = CONNECT_TIMEOUT) -> bool:
+    async def wait_connected(self, timeout: float | None = None) -> bool:
         """Open the connection if needed and wait until it is ready.
 
         Returns early with False when the connection loop gave up, for
@@ -200,6 +209,8 @@ class Client:
         self.ping()
         if self.connected.is_set():
             return True
+        if self.closed:
+            return False
 
         waiter = asyncio.ensure_future(self.connected.wait())
         waits: set[asyncio.Future[object]] = {waiter}
@@ -207,7 +218,9 @@ class Client:
             waits.add(self.ping_task)
         try:
             await asyncio.wait(
-                waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                waits,
+                timeout=CONNECT_TIMEOUT if timeout is None else timeout,
+                return_when=asyncio.FIRST_COMPLETED,
             )
         finally:
             waiter.cancel()
@@ -221,6 +234,8 @@ class Client:
         return device
 
     async def _run(self, op: Operation, timeout: float) -> bytes | None:
+        if self.closed:
+            raise ConnectionError("client closed")
         future: asyncio.Future[bytes | None] = (
             asyncio.get_running_loop().create_future()
         )
@@ -379,7 +394,7 @@ class Client:
                 op.future.set_exception(ConnectionError("connection closed"))
 
     async def read_statistics_data(
-        self, timeout: int = CONNECT_TIMEOUT, retries: int = 30
+        self, timeout: float | None = None, retries: int = 30
     ) -> bytes | None:
         """Read statistics data from the device."""
         _LOGGER.debug("Reading Jura statistics...")

@@ -1,61 +1,93 @@
+"""Buttons to make the selected product and to refresh the statistics."""
+
+from __future__ import annotations
+
 import logging
 
+from bleak.exc import BleakError
+
 from homeassistant.components.button import ButtonEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .core import DOMAIN
-from .core.entity import JuraEntity
+from .const import DOMAIN
+from .coordinator import JuraConfigEntry, JuraCoordinator
+from .core.client import CommandExpired
+from .entity import JuraCoordinatorEntity, JuraEntity
 
 _LOGGER = logging.getLogger(__name__)
 
+# one command at a time, the machine allows a single connection anyway
+PARALLEL_UPDATES = 1
+
 
 async def async_setup_entry(
-    hass: HomeAssistant, config_entry: ConfigEntry, add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: JuraConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    device = hass.data[DOMAIN][config_entry.entry_id]
-
-    add_entities(
+    """Set up the buttons."""
+    coordinator = entry.runtime_data
+    async_add_entities(
         [
-            JuraMakeButton(device, "make"),
-            JuraRefreshStatsButton(device),
+            JuraMakeButton(coordinator.device, "make"),
+            JuraRefreshStatsButton(coordinator, "refresh_stats"),
         ]
     )
 
 
 class JuraMakeButton(JuraEntity, ButtonEntity):
-    def internal_update(self):
-        self._attr_available = self.device.product is not None
+    """Make the selected product."""
 
-        if self.hass:
-            self._async_write_ha_state()
-
-    async def async_press(self) -> None:
-        self.device.start_product()
-
-
-class JuraRefreshStatsButton(JuraEntity, ButtonEntity):
-    """Button to refresh statistics from the Jura machine."""
-
-    def __init__(self, device):
-        super().__init__(device, "refresh_stats")
-        self._attr_icon = "mdi:refresh"
-        self._attr_name = f"{device.name} Refresh Statistics"
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_available = True  # Always make the button available
-
-    def internal_update(self):
-        if self.hass:
-            self._async_write_ha_state()
+    @property
+    def available(self) -> bool:
+        """Return True if the machine is in range and a product is selected."""
+        return super().available and self.device.product is not None
 
     async def async_press(self) -> None:
-        """Handle the button press."""
-        _LOGGER.info("Manually refreshing Jura statistics and alerts")
+        """Make the selected product."""
+        if self.device.product is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="no_product_selected"
+            )
         try:
-            await self.device.read_statistics(force_update=True)
-            await self.device.read_alerts()
-            _LOGGER.info("Successfully refreshed Jura statistics and alerts")
-        except Exception as e:
-            _LOGGER.error(f"Error refreshing Jura statistics: {e}")
+            await self.device.start_product()
+        except CommandExpired as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_not_sent",
+                translation_placeholders={"name": self.device.name},
+            ) from err
+        except (BleakError, ConnectionError, TimeoutError) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"name": self.device.name},
+            ) from err
+
+
+class JuraRefreshStatsButton(JuraCoordinatorEntity, ButtonEntity):
+    """Read statistics and alerts now."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: JuraCoordinator, key: str) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, key)
+
+    @property
+    def available(self) -> bool:
+        """Return True while the machine is in range."""
+        return self.device.available
+
+    async def async_press(self) -> None:
+        """Read statistics and alerts now."""
+        await self.coordinator.async_refresh()
+        if not self.coordinator.last_update_success:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="refresh_failed",
+                translation_placeholders={"name": self.device.name},
+            ) from self.coordinator.last_exception

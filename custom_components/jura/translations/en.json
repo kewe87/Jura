@@ -1,11 +1,157 @@
 {
   "config": {
+    "abort": {
+      "already_configured": "Device is already configured",
+      "already_in_progress": "Configuration flow is already in progress",
+      "no_devices_found": "No JURA coffee machine found. Switch the machine on and make sure a Bluetooth adapter or proxy can hear it.",
+      "not_supported": "This machine model is not supported"
+    },
+    "flow_title": "{name}",
     "step": {
+      "bluetooth_confirm": {
+        "description": "Do you want to set up {name} ({address})?"
+      },
       "user": {
         "data": {
-          "mac": "MAC"
+          "mac": "Machine"
+        },
+        "data_description": {
+          "mac": "Coffee machine discovered by a Bluetooth adapter or proxy"
         }
       }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "cappu_clean_alert": {
+        "name": "Milk system cleaning needed"
+      },
+      "cappu_rinse_alert": {
+        "name": "Milk system rinse needed"
+      },
+      "cleaning_alert": {
+        "name": "Cleaning needed"
+      },
+      "connection": {
+        "name": "Connection"
+      },
+      "empty_grounds": {
+        "name": "Empty grounds"
+      },
+      "empty_tray": {
+        "name": "Empty tray"
+      },
+      "fill_water": {
+        "name": "Fill water"
+      },
+      "filter_alert": {
+        "name": "Filter change needed"
+      },
+      "insert_tray": {
+        "name": "Insert tray"
+      }
+    },
+    "button": {
+      "make": {
+        "name": "Make"
+      },
+      "refresh_stats": {
+        "name": "Refresh statistics"
+      }
+    },
+    "number": {
+      "bypass": {
+        "name": "Bypass"
+      },
+      "milk_amount": {
+        "name": "Milk amount"
+      },
+      "milk_break": {
+        "name": "Milk break"
+      },
+      "milk_foam_amount": {
+        "name": "Milk foam amount"
+      },
+      "water_amount": {
+        "name": "Water amount"
+      }
+    },
+    "select": {
+      "coffee_strength": {
+        "name": "Coffee strength"
+      },
+      "grinder_ratio": {
+        "name": "Grinder ratio"
+      },
+      "product": {
+        "name": "Product"
+      },
+      "temperature": {
+        "name": "Temperature"
+      }
+    },
+    "sensor": {
+      "alerts": {
+        "name": "Alerts",
+        "state": {
+          "alert": "Alert",
+          "ok": "OK"
+        },
+        "state_attributes": {
+          "active_alerts": {
+            "name": "Active alerts"
+          }
+        }
+      },
+      "product_count": {
+        "name": "{product} count"
+      },
+      "rssi": {
+        "name": "Signal strength"
+      },
+      "total_product": {
+        "name": "Total products"
+      }
+    },
+    "switch": {
+      "connection": {
+        "name": "Connection"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to {name}. Is the machine switched on and is no other app (J.O.E.) connected?"
+    },
+    "command_failed": {
+      "message": "{name} did not accept the command"
+    },
+    "command_not_sent": {
+      "message": "The command could not be sent to {name} in time, nothing was made"
+    },
+    "no_connectable_path": {
+      "message": "No Bluetooth adapter or active proxy that can connect is in range of {name}"
+    },
+    "no_product_selected": {
+      "message": "Select a product first"
+    },
+    "read_failed": {
+      "message": "The machine did not send statistics or alerts"
+    },
+    "refresh_failed": {
+      "message": "Could not read statistics and alerts from {name}"
+    },
+    "unsupported_model": {
+      "message": "The machine model {model} is not supported"
+    },
+    "waiting_for_advertisement": {
+      "message": "Waiting for an advertisement of the machine {address} with its model"
+    }
+  },
+  "issues": {
+    "no_connectable_path": {
+      "description": "Home Assistant receives advertisements of {name}, but only from scanners that cannot connect (for example passive Bluetooth proxies or a Shelly gateway). Statistics, alerts and making products need a connection.\n\nPlace a Bluetooth adapter or an ESPHome Bluetooth proxy with active connections near the machine. For ESPHome proxies set the Bluetooth scanning mode to Active. This issue disappears after the next successful connection.",
+      "title": "{name} cannot be reached by a connectable Bluetooth adapter"
     }
   }
 }

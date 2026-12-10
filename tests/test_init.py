@@ -1,0 +1,132 @@
+"""Tests for setup, unload and migration."""
+
+from __future__ import annotations
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_MAC
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+from custom_components.jura.const import CONF_MANUFACTURER_DATA, DOMAIN
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from .conftest import (
+    E8_ADV,
+    MAC,
+    SOURCE_PASSIVE,
+    UNKNOWN_ADV,
+    Connector,
+    inject,
+    service_info,
+)
+
+
+async def test_setup_and_unload(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    connector: Connector,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """The machine is set up, polled once and closed on unload."""
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    await loaded_entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    [device] = dr.async_entries_for_config_entry(
+        device_registry, loaded_entry.entry_id
+    )
+    assert device.identifiers == {(DOMAIN, MAC)}
+    assert device.model == "E8 (EB)"
+    assert device.name == "JURA E8 (EB)"
+    assert device.manufacturer == "JURA"
+
+    assert hass.states.get("sensor.jura_e8_eb_total_products").state == "1234"
+    assert hass.states.get("binary_sensor.jura_e8_eb_fill_water").state == "on"
+    assert hass.states.get("binary_sensor.jura_e8_eb_connection").state == "on"
+
+    client = loaded_entry.runtime_data.device.client
+    await hass.config_entries.async_unload(loaded_entry.entry_id)
+    await hass.async_block_till_done()
+    assert loaded_entry.state is ConfigEntryState.NOT_LOADED
+    assert not connector.client.is_connected
+    assert client.ping_task is None
+
+
+async def test_setup_from_passive_scanner_without_model(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector
+) -> None:
+    """A passive proxy without manufacturer data is enough with stored data."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="",
+        unique_id=MAC,
+        data={CONF_MAC: MAC, CONF_MANUFACTURER_DATA: E8_ADV.hex()},
+        minor_version=2,
+    )
+    inject(hass, service_info(None, connectable=False, source=SOURCE_PASSIVE))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.title == "JURA E8 (EB)"
+    # passive only: in range, but nothing can connect
+    assert hass.states.get("select.jura_e8_eb_product").state == "unknown"
+    assert connector.devices == []
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_setup_learns_model_from_advertisement(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector
+) -> None:
+    """Old entries without model data take it from an advertisement."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
+    )
+    inject(hass, service_info(connectable=False, source=SOURCE_PASSIVE))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_MANUFACTURER_DATA] == E8_ADV.hex()
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_setup_waits_for_model(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector
+) -> None:
+    """Without any model data setup is retried."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
+    )
+    inject(hass, service_info(None, connectable=False, source=SOURCE_PASSIVE))
+    entry.add_to_hass(hass)
+    with patch_timeout():
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_setup_unsupported_model(
+    hass: HomeAssistant, enable_bluetooth: None, connector: Connector
+) -> None:
+    """An unknown model is a permanent setup error."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="",
+        unique_id=MAC,
+        data={CONF_MAC: MAC, CONF_MANUFACTURER_DATA: UNKNOWN_ADV.hex()},
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+
+def patch_timeout():
+    """Do not wait 10 s for an advertisement."""
+    from unittest.mock import patch
+
+    return patch("custom_components.jura.ADVERTISEMENT_TIMEOUT", 0.05)
