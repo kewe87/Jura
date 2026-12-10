@@ -3,3 +3,15 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.13"
+files = ["custom_components/jura"]
+strict = true
+warn_unreachable = true
+follow_imports = "silent"
+
+# Home Assistant re-exports its public names without "as" or __all__
+[[tool.mypy.overrides]]
+module = ["homeassistant.*"]
+implicit_reexport = true

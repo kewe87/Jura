@@ -13,7 +13,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import JuraConfigEntry, JuraCoordinator
+from .coordinator import JuraConfigEntry, JuraCoordinator, JuraData
 from .entity import JuraCoordinatorEntity, JuraEntity
 
 # the coordinator reads the machine
@@ -99,7 +99,8 @@ class JuraAlertBinarySensor(JuraCoordinatorEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool | None:
         """Return True if the alert is active."""
-        data = self.coordinator.data
+        # None until the first poll
+        data: JuraData | None = self.coordinator.data
         if data is None:
             return None
         pattern = self.entity_description.name_pattern

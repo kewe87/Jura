@@ -13,7 +13,7 @@ from homeassistant.const import SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCatego
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import JuraConfigEntry, JuraCoordinator
+from .coordinator import JuraConfigEntry, JuraCoordinator, JuraData
 from .entity import JuraCoordinatorEntity, JuraEntity, unique_id
 
 # the coordinator reads the machine
@@ -55,7 +55,8 @@ class JuraTotalProductsSensor(JuraCoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         """Return the total."""
-        data = self.coordinator.data
+        # None until the first poll
+        data: JuraData | None = self.coordinator.data
         if data is None or data.statistics is None:
             return None
         return data.statistics.total_products
@@ -80,7 +81,8 @@ class JuraProductCountSensor(JuraCoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         """Return the count."""
-        data = self.coordinator.data
+        # None until the first poll
+        data: JuraData | None = self.coordinator.data
         if data is None or data.statistics is None:
             return None
         return data.statistics.product_counts.get(self.product)
@@ -93,7 +95,8 @@ class JuraAlertSensor(JuraCoordinatorEntity, SensorEntity):
     _attr_options = ["ok", "alert"]
 
     def _active_alerts(self) -> list[dict[str, Any]]:
-        data = self.coordinator.data
+        # None until the first poll
+        data: JuraData | None = self.coordinator.data
         if data is None:
             return []
         return [

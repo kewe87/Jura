@@ -9,6 +9,7 @@ import contextlib
 from dataclasses import dataclass, field
 import logging
 import time
+from typing import Any
 
 from bleak import BleakClient
 from bleak.backends.device import BLEDevice
@@ -213,7 +214,7 @@ class Client:
             return False
 
         waiter = asyncio.ensure_future(self.connected.wait())
-        waits: set[asyncio.Future[object]] = {waiter}
+        waits: set[asyncio.Future[Any]] = {waiter}
         if self.ping_task:
             waits.add(self.ping_task)
         try:

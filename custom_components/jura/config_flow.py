@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from typing import Any
 
-import voluptuous as vol
-
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_MAC
 
+try:
+    import probatio as vol
+except ImportError:  # pragma: no cover - Home Assistant before probatio
+    import voluptuous as vol  # type: ignore[no-redef]
+
 from .const import CONF_MANUFACTURER_DATA, DOMAIN
 from .core.device import (
     MANUFACTURER_ID,
-    EmptyModel,
     UnsupportedModel,
     get_machine,
     is_complete,
@@ -42,10 +44,7 @@ class JuraConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         if adv is None or not is_complete(adv):
             return None
-        try:
-            machine = await self.hass.async_add_executor_job(get_machine, adv)
-        except EmptyModel:
-            return None
+        machine = await self.hass.async_add_executor_job(get_machine, adv)
         return machine["model"]
 
     def _create_entry(self, address: str) -> ConfigFlowResult:
