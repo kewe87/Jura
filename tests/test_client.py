@@ -262,3 +262,85 @@ def test_failed_connection_backs_off(monkeypatch):
     assert connected is False
     assert error == client_module.ERROR_CONNECT_FAILED
     assert sleeps[:5] == [2, 4, 8, 15, 15]
+
+
+def test_dropped_connection_reconnects(monkeypatch):
+    fake = FakeBleakClient()
+    connects = []
+
+    async def failing_heartbeat(uuid, data, response=False):
+        # the machine drops the connection
+        fake.is_connected = False
+        raise client_module.BleakError("disconnected")
+
+    fake.write_gatt_char = failing_heartbeat
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        monkeypatch.setattr(client_module, "RETRY_DELAY", 0.01)
+
+        async def establish_connection(*args, **kwargs):
+            connects.append(1)
+            if len(connects) >= 3:
+                client.ping_cancel()
+            fake.is_connected = len(connects) != 2
+            return fake
+
+        monkeypatch.setattr(
+            client_module, "establish_connection", establish_connection
+        )
+        client.ping()
+        await client.ping_task
+
+    run(main())
+    assert len(connects) == 3
+
+
+def test_statistics_not_ready(monkeypatch):
+    not_ready = bytes([KEY, 225])
+    fake = FakeBleakClient(reads={UUIDs.STATS_COMMAND: encdec(not_ready, KEY)})
+
+    async def main():
+        client = make_client(fake, monkeypatch)
+        real_sleep = asyncio.sleep
+
+        async def fast_sleep(delay):
+            await real_sleep(0)
+
+        monkeypatch.setattr(client_module.asyncio, "sleep", fast_sleep)
+        data = await client.read_statistics_data(retries=2)
+        await client.close()
+        return data
+
+    assert run(main()) is None
+
+
+def test_reads_fail_without_connection(monkeypatch):
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+        client.ble_device_callback = lambda: None
+        stats = await client.read_statistics_data()
+        status = await client.read_machine_status()
+        await client.close()
+        return stats, status, await client.wait_connected()
+
+    assert run(main()) == (None, None, False)
+
+
+def test_closed_client_refuses_commands(monkeypatch):
+    async def main():
+        client = make_client(FakeBleakClient(), monkeypatch)
+        await client.close()
+        future = client.send(b"\x00\x01")
+        try:
+            await future
+        except ConnectionError:
+            pass
+        else:
+            raise AssertionError("not refused")
+        try:
+            await client.read(UUIDs.MACHINE_STATUS)
+        except ConnectionError:
+            return client.ping_task
+
+    assert run(main()) is None
