@@ -34,7 +34,6 @@ class Client:
         self.device = device
         self.callback = callback
         self.client: BleakClient | None = None
-        self.loop = asyncio.get_running_loop()
 
         self.ping_future: asyncio.Future | None = None
         self.ping_task: asyncio.Task | None = None
@@ -48,7 +47,9 @@ class Client:
         self.ping_time = time.time() + ACTIVE_TIME
 
         if not self.ping_task:
-            self.ping_task = self.loop.create_task(self._ping_loop())
+            self.ping_task = asyncio.get_running_loop().create_task(
+                self._ping_loop()
+            )
 
     def ping_cancel(self):
         # stop ping time
@@ -111,9 +112,10 @@ class Client:
                         # we log as info as this is expected if the device is off
                         _LOGGER.info("heartbeat error", exc_info=e)
 
-                    self.ping_future = self.loop.create_future()
+                    loop = asyncio.get_running_loop()
+                    self.ping_future = loop.create_future()
                     # 10 is too late, 9 is ok
-                    self.loop.call_later(9, self.ping_future.cancel)
+                    loop.call_later(9, self.ping_future.cancel)
                     try:
                         await self.ping_future
                     except asyncio.CancelledError:

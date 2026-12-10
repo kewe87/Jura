@@ -1,3 +1,7 @@
 __pycache__/
 .homeassistant/
 .idea/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/

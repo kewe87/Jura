@@ -1,5 +1,3 @@
-import asyncio
-
 from bleak import BLEDevice
 
 from custom_components.jura import get_machine
@@ -9,8 +7,6 @@ from custom_components.jura.select import JuraSelect
 
 
 def make_device(adv: bytes) -> Device:
-    asyncio.get_running_loop = lambda: None
-
     machine = get_machine(adv)
     ble = BLEDevice("", None, None)
     device = Device(
