@@ -19,8 +19,15 @@ UPDATE_INTERVAL: Final = timedelta(seconds=60)
 # was in range but no adapter or active proxy could connect to it
 NO_CONNECTABLE_PATH_ISSUE_AFTER: Final = 3
 
-# how long setup waits for a complete advertisement when the model is not
-# known yet
-ADVERTISEMENT_TIMEOUT: Final = 10
+# When the machine shows up again, connection attempts go on this long. The
+# machine and its Bluetooth dongle need a while after power-on before they
+# accept a connection.
+WAKE_CONNECT_TIMEOUT: Final = 90
+
+# While the model is unknown, ask scanners in "auto" mode for an active scan
+# of this length at this interval (the model is only in the scan response).
+# The minimum interval Home Assistant accepts is 60 s.
+MODEL_SCAN_INTERVAL: Final = 60.0
+MODEL_SCAN_DURATION: Final = 30.0
 
 ISSUE_NO_CONNECTABLE_PATH: Final = "no_connectable_path"

@@ -13,7 +13,6 @@ from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import issue_registry as ir
 
 from .const import (
-    ADVERTISEMENT_TIMEOUT,
     CONF_MANUFACTURER_DATA,
     DOMAIN,
     ISSUE_NO_CONNECTABLE_PATH,
@@ -28,6 +27,7 @@ from .core.device import (
     is_complete,
     model_data_changed,
 )
+from .model_scan import async_start_model_scan, async_stop_model_scan
 
 __all__ = ["get_machine"]
 
@@ -43,14 +43,14 @@ PLATFORMS = [
 ]
 
 
-async def _async_get_manufacturer_data(
+@callback
+def _async_get_manufacturer_data(
     hass: HomeAssistant, entry: JuraConfigEntry
-) -> bytes:
-    """Return complete manufacturer data of the machine.
+) -> bytes | None:
+    """Return complete manufacturer data of the machine, if known.
 
-    Prefer a current advertisement (from any scanner, passive ones too), fall
-    back to the data stored with the entry and wait for an advertisement only
-    if neither has it.
+    Prefer a current advertisement (from any scanner, passive ones too) and
+    fall back to the data stored with the entry.
     """
     address: str = entry.data[CONF_MAC]
     for connectable in (False, True):
@@ -61,33 +61,24 @@ async def _async_get_manufacturer_data(
 
     if stored := entry.data.get(CONF_MANUFACTURER_DATA):
         return bytes.fromhex(stored)
-
-    def is_complete_advertisement(info: bluetooth.BluetoothServiceInfoBleak) -> bool:
-        return is_complete(info.manufacturer_data.get(MANUFACTURER_ID))
-
-    try:
-        # ACTIVE also asks scanners in "auto" mode for an active scan, the
-        # model is often only in the scan response
-        info = await bluetooth.async_process_advertisements(
-            hass,
-            is_complete_advertisement,
-            bluetooth.BluetoothCallbackMatcher(address=address, connectable=False),
-            bluetooth.BluetoothScanningMode.ACTIVE,
-            ADVERTISEMENT_TIMEOUT,
-        )
-    except TimeoutError as err:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="waiting_for_advertisement",
-            translation_placeholders={"address": address},
-        ) from err
-    return info.manufacturer_data[MANUFACTURER_ID]
+    return None
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> bool:
     """Set up a JURA coffee machine from a config entry."""
     address: str = entry.data[CONF_MAC]
-    adv = await _async_get_manufacturer_data(hass, entry)
+    adv = _async_get_manufacturer_data(hass, entry)
+    if adv is None:
+        # The model is only in the scan response. Ask for active scans until
+        # it arrives, then the entry is reloaded right away instead of
+        # waiting for the next retry.
+        async_start_model_scan(hass, entry)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="waiting_for_advertisement",
+            translation_placeholders={"address": address},
+        )
+    async_stop_model_scan(hass, entry.entry_id)
 
     try:
         machine = await hass.async_add_executor_job(get_machine, adv)
@@ -150,7 +141,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> boo
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> None:
-    """Remove repair issues of a removed entry."""
+    """Remove repair issues and the model scan of a removed entry."""
+    async_stop_model_scan(hass, entry.entry_id)
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NO_CONNECTABLE_PATH}_{entry.entry_id}")
 
 

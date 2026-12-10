@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
-import asyncio
+from unittest.mock import AsyncMock, patch
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.jura.const import CONF_MANUFACTURER_DATA, DOMAIN
+from custom_components.jura.model_scan import (
+    DATA_MODEL_SCANS,
+    async_start_model_scan,
+    async_stop_model_scan,
+)
 
 from .conftest import (
     E8_ADV,
@@ -94,38 +99,87 @@ async def test_setup_learns_model_from_advertisement(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_setup_waits_for_model(
+async def test_model_scan_until_complete_advertisement(
     hass: HomeAssistant, enable_bluetooth: None, connector: Connector
 ) -> None:
-    """Without any model data setup is retried."""
+    """Without model data setup asks for active scans until it arrives."""
     entry = MockConfigEntry(
         domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
     )
     inject(hass, service_info(None, connectable=False, source=SOURCE_PASSIVE))
     entry.add_to_hass(hass)
-    with patch_timeout():
+    with patch(
+        "homeassistant.components.bluetooth.async_request_active_scan",
+        new_callable=AsyncMock,
+    ) as request_scan:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert entry.entry_id in hass.data[DATA_MODEL_SCANS]
+
+        # the machine advertises, but without the scan response
+        inject(hass, service_info(b"\x2a", connectable=False, source=SOURCE_PASSIVE))
+        inject(
+            hass, service_info(b"\x2a\x05", connectable=False, source=SOURCE_PASSIVE)
+        )
+        await hass.async_block_till_done()
+    # one sweep per interval
+    request_scan.assert_called_once()
+
+    # an active scan delivers the model: reload right away
+    inject(hass, service_info(E8_ADV + b"\x00"))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_MANUFACTURER_DATA] == (E8_ADV + b"\x00").hex()
+    assert entry.entry_id not in hass.data[DATA_MODEL_SCANS]
+    await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_setup_waits_for_complete_advertisement(
+async def test_model_scan_stops_with_entry(
     hass: HomeAssistant, enable_bluetooth: None, connector: Connector
 ) -> None:
-    """Setup takes the model from an advertisement that arrives in time."""
+    """Disabling or removing a waiting entry stops the active scans."""
     entry = MockConfigEntry(
         domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
     )
-    inject(hass, service_info(None, connectable=False, source=SOURCE_PASSIVE))
     entry.add_to_hass(hass)
-    setup = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
-    await asyncio.sleep(0.01)
-    inject(hass, service_info(E8_ADV + b"\x00"))
-    assert await setup
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.data[CONF_MANUFACTURER_DATA] == (E8_ADV + b"\x00").hex()
-    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.entry_id in hass.data[DATA_MODEL_SCANS]
+    # a retry does not start a second scan
+    scan = hass.data[DATA_MODEL_SCANS][entry.entry_id]
+    async_start_model_scan(hass, entry)
+    assert hass.data[DATA_MODEL_SCANS][entry.entry_id] is scan
+
+    await hass.config_entries.async_set_disabled_by(
+        entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert entry.entry_id not in hass.data[DATA_MODEL_SCANS]
+
+    # enabled again it waits again, until it is removed
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert entry.entry_id in hass.data[DATA_MODEL_SCANS]
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.entry_id not in hass.data[DATA_MODEL_SCANS]
+
+
+async def test_model_scan_with_replayed_history(
+    hass: HomeAssistant, enable_bluetooth: None
+) -> None:
+    """Complete data already in the history ends the scan at once."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title="", unique_id=MAC, data={CONF_MAC: MAC}, minor_version=2
+    )
+    entry.add_to_hass(hass)
+    inject(hass, service_info())
+    async_start_model_scan(hass, entry)
+    assert entry.entry_id not in hass.data[DATA_MODEL_SCANS]
+    assert entry.data[CONF_MANUFACTURER_DATA] == E8_ADV.hex()
+    # stopping twice does no harm
+    async_stop_model_scan(hass, entry.entry_id)
 
 
 async def test_setup_out_of_range(
@@ -204,10 +258,3 @@ async def test_migrate_newer_version(
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
-
-
-def patch_timeout():
-    """Do not wait 10 s for an advertisement."""
-    from unittest.mock import patch
-
-    return patch("custom_components.jura.ADVERTISEMENT_TIMEOUT", 0.05)
