@@ -1,4 +1,5 @@
 {
-    "name": "JURA Coffee Machines",
-    "render_readme": true
+  "name": "JURA Coffee Machines",
+  "homeassistant": "2025.3.0",
+  "render_readme": true
 }
