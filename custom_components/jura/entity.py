@@ -63,9 +63,7 @@ class JuraEntity(Entity):
         self.async_on_remove(self.device.add_listener(self.async_write_ha_state))
         if self._listen_to_advertisements:
             self.async_on_remove(
-                self.device.add_listener(
-                    self.async_write_ha_state, advertisements=True
-                )
+                self.device.add_listener(self.async_write_ha_state, advertisements=True)
             )
 
 

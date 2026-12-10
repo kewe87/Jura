@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.jura.const import CONF_MANUFACTURER_DATA, DOMAIN
 from custom_components.jura.core import client as client_module
 from custom_components.jura.core.client import UUIDs
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from .conftest import (
     E8_ADV,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
 from homeassistant.components.number import (
@@ -30,7 +31,6 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.jura.core import client as client_module, device as device_module
 from custom_components.jura.core.client import UUIDs
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from .conftest import KEY, SOURCE_PASSIVE, Connector, inject, service_info
 
@@ -66,9 +66,7 @@ async def test_names_and_categories(
     )
     assert hass.states.get("binary_sensor.jura_e8_eb_cleaning_needed")
 
-    entries = er.async_entries_for_config_entry(
-        entity_registry, loaded_entry.entry_id
-    )
+    entries = er.async_entries_for_config_entry(entity_registry, loaded_entry.entry_id)
     by_id = {e.entity_id: e for e in entries}
     assert by_id[SWITCH].entity_category == "config"
     assert by_id[REFRESH].entity_category == "diagnostic"

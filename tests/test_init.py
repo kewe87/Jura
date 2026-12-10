@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from custom_components.jura.const import CONF_MANUFACTURER_DATA, DOMAIN
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from .conftest import (
     E8_ADV,
@@ -34,9 +35,7 @@ async def test_setup_and_unload(
     await loaded_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
 
-    [device] = dr.async_entries_for_config_entry(
-        device_registry, loaded_entry.entry_id
-    )
+    [device] = dr.async_entries_for_config_entry(device_registry, loaded_entry.entry_id)
     assert device.identifiers == {(DOMAIN, MAC)}
     assert device.model == "E8 (EB)"
     assert device.name == "JURA E8 (EB)"

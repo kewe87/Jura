@@ -168,9 +168,7 @@ class JuraCoordinator(DataUpdateCoordinator[JuraData]):
         statistics = await self.device.read_statistics()
         alerts = await self.device.read_alerts()
         if statistics is None and alerts is None:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="read_failed"
-            )
+            raise UpdateFailed(translation_domain=DOMAIN, translation_key="read_failed")
 
         previous = self.data or JuraData()
         return JuraData(

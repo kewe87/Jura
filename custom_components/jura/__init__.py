@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from bleak.backends.device import BLEDevice
+
 from homeassistant.components import bluetooth
 from homeassistant.const import CONF_MAC, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -148,9 +149,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> boo
 
 async def async_remove_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> None:
     """Remove repair issues of a removed entry."""
-    ir.async_delete_issue(
-        hass, DOMAIN, f"{ISSUE_NO_CONNECTABLE_PATH}_{entry.entry_id}"
-    )
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NO_CONNECTABLE_PATH}_{entry.entry_id}")
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: JuraConfigEntry) -> bool:

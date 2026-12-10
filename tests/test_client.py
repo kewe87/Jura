@@ -11,7 +11,7 @@ KEY = 0x2A
 class FakeBleakClient:
     """Records GATT operations, answers reads with encrypted payloads."""
 
-    def __init__(self, reads: dict[str, bytes] = None):
+    def __init__(self, reads: dict[str, bytes] | None = None):
         self.ops: list[tuple] = []
         self.reads = reads or {}
         self.is_connected = True
@@ -155,7 +155,7 @@ def test_late_result_after_caller_gave_up(monkeypatch):
         await client._process_queue()
         try:
             await task
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return "timeout"
 
     assert run(main()) == "timeout"
@@ -213,9 +213,7 @@ def test_connect_uses_current_device(monkeypatch):
             assert kwargs["ble_device_callback"]() is proxy_device
             return fake
 
-        monkeypatch.setattr(
-            client_module, "establish_connection", establish_connection
-        )
+        monkeypatch.setattr(client_module, "establish_connection", establish_connection)
 
         class ProxyDevice:
             address = "00:11:22:33:44:55"
@@ -251,9 +249,7 @@ def test_failed_connection_backs_off(monkeypatch):
                 client.ping_cancel()
             await real_sleep(0)
 
-        monkeypatch.setattr(
-            client_module, "establish_connection", establish_connection
-        )
+        monkeypatch.setattr(client_module, "establish_connection", establish_connection)
         monkeypatch.setattr(client_module.asyncio, "sleep", fake_sleep)
         connected = await client.wait_connected(timeout=5)
         return connected, client.last_error
@@ -286,9 +282,7 @@ def test_dropped_connection_reconnects(monkeypatch):
             fake.is_connected = len(connects) != 2
             return fake
 
-        monkeypatch.setattr(
-            client_module, "establish_connection", establish_connection
-        )
+        monkeypatch.setattr(client_module, "establish_connection", establish_connection)
         client.ping()
         await client.ping_task
 

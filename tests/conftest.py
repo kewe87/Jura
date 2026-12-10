@@ -11,6 +11,7 @@ from unittest.mock import PropertyMock, patch
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
@@ -21,7 +22,6 @@ from custom_components.jura.const import CONF_MANUFACTURER_DATA, DOMAIN
 from custom_components.jura.core import client as client_module
 from custom_components.jura.core.client import UUIDs
 from custom_components.jura.core.encryption import encdec
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 MAC = "AA:BB:CC:DD:EE:FF"
 KEY = 0x2A

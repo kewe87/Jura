@@ -125,9 +125,7 @@ class Device:
         With advertisements=True the handler is called on new advertisements
         instead, they can arrive often when several scanners hear the machine.
         """
-        listeners = (
-            self._advertisement_listeners if advertisements else self._listeners
-        )
+        listeners = self._advertisement_listeners if advertisements else self._listeners
         listeners.append(handler)
 
         def remove() -> None:

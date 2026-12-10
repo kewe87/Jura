@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
-
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.diagnostics import (
     get_diagnostics_for_config_entry,
 )
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
-from .conftest import MAC, E8_ADV
+from homeassistant.core import HomeAssistant
+
+from .conftest import E8_ADV, MAC
 
 
 async def test_diagnostics(

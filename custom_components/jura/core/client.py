@@ -184,9 +184,7 @@ class Client:
         self.wake.set()
         return future
 
-    async def write(
-        self, data: bytes, uuid: str, timeout: float = OP_TIMEOUT
-    ) -> None:
+    async def write(self, data: bytes, uuid: str, timeout: float = OP_TIMEOUT) -> None:
         """Queue a write and wait for its result. Raises on GATT error."""
         await self._run(Operation(uuid=uuid, data=bytes(data)), timeout)
 
@@ -402,9 +400,7 @@ class Client:
         try:
             # Send statistics request command
             # https://github.com/Jutta-Proto/protocol-bt-cpp?tab=readme-ov-file#writing-1
-            await self.write(
-                bytes([0x2A, 0x00, 0x01, 0xFF, 0xFF]), UUIDs.STATS_COMMAND
-            )
+            await self.write(bytes([0x2A, 0x00, 0x01, 0xFF, 0xFF]), UUIDs.STATS_COMMAND)
 
             # Wait for statistics to be ready
             # https://github.com/Jutta-Proto/protocol-bt-cpp?tab=readme-ov-file#reading

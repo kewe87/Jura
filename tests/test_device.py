@@ -78,9 +78,7 @@ async def test_settings_need_a_product() -> None:
 
 def test_machine_file_variants(tmp_path) -> None:
     """A single product and a file without alerts are handled."""
-    xml = (
-        '<JOE><PRODUCTS><PRODUCT Name="Espresso" Code="02"/></PRODUCTS></JOE>'
-    )
+    xml = '<JOE><PRODUCTS><PRODUCT Name="Espresso" Code="02"/></PRODUCTS></JOE>'
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as f:
         f.writestr("JOE_MACHINES.TXT", "15355;TEST;EF1;0\n")
