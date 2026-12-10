@@ -36,8 +36,10 @@ rules:
   test-before-setup:
     status: done
     comment: >
-      Setup fails with a retry until the model is known and with an error for
-      unsupported models. Connecting is not required, the machine may be off.
+      Setup fails with a retry until the model is known (active scans are
+      requested meanwhile and the entry reloads once it arrives) and with an
+      error for unsupported models. Connecting is not required, the machine
+      may be off.
   unique-config-entry: done
 
   # Silver
