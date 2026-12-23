@@ -4,9 +4,7 @@ rules:
     status: exempt
     comment: The integration registers no service actions.
   appropriate-polling: done
-  brands:
-    status: todo
-    comment: No logo in the home-assistant/brands repository yet.
+  brands: done
   common-modules: done
   config-flow: done
   config-flow-test-coverage: done
